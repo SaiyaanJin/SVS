@@ -1,63 +1,199 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import axios from "axios";
 import moment from "moment";
-import { jwtDecode } from "jwt-decode";
-import { useLocation } from "react-router-dom";
-import { Fieldset } from "primereact/fieldset";
-import { Avatar } from "primereact/avatar";
-import { Divider } from "primereact/divider";
 import { Button } from "primereact/button";
-import { BlockUI } from "primereact/blockui";
 import { Chart } from "primereact/chart";
 import { Calendar } from "primereact/calendar";
 import { InputNumber } from "primereact/inputnumber";
 import { Skeleton } from "primereact/skeleton";
-import "../cssfiles/Animation.css";
-import "../cssfiles/PasswordDemo.css";
+import { ConfirmDialog, confirmDialog } from "primereact/confirmdialog";
+import { Chart as ChartJS, registerables } from "chart.js";
+import zoomPlugin from "chartjs-plugin-zoom";
+import "primereact/resources/primereact.min.css";
 import "primeflex/primeflex.css";
-import "primereact/resources/themes/lara-light-indigo/theme.css"; //theme
-import "primereact/resources/primereact.min.css"; //core css
-import "primeicons/primeicons.css"; //icons
-import "../cssfiles/ButtonDemo.css";
+import "primeicons/primeicons.css";
+
+import HeroScene from "../ui/HeroScene";
+import HealthCard, { HealthStatus } from "../ui/HealthCard";
+import { Loader, Panel } from "../ui/PageHeader";
+import { useTheme } from "../ui/ThemeContext";
+import { greeting } from "../ui/nav";
+import { REVEAL_ANIMATION, externalTooltip } from "../ui/chartTheme";
+
+ChartJS.register(...registerables, zoomPlugin);
+
+
+const CHART_LABELS = [
+	"BIHAR",
+	"DVC",
+	"ODISHA",
+	"JHARKHAND",
+	"SIKKIM",
+	"WEST-BENGAL",
+	"NTPC ER1",
+	"NTPC ODISHA",
+	"PG ER1",
+	"PG ER2",
+	"PG ODISHA PROJECT",
+];
+const CHART_KEYS = [
+	"BH",
+	"DV",
+	"GR",
+	"JH",
+	"SI",
+	"WB",
+	"NTPC_ER_1",
+	"NTPC_ODISHA",
+	"PG_ER1",
+	"PG_ER2",
+	"PG_odisha_project",
+];
+const CHART_DIVISORS = [85, 32, 52, 35, 4, 52, 2, 0, 144, 76, 64];
+
+const css = (name) =>
+	getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+
+const alpha = (hex, a) => {
+	const h = hex.replace("#", "");
+	if (h.length !== 6) return hex;
+	const n = parseInt(h, 16);
+	return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${a})`;
+};
+
+const relDays = (ddmmyyyy) => {
+	if (!ddmmyyyy || ddmmyyyy === "-") return "";
+	const d = moment(ddmmyyyy, "DD-MM-YYYY");
+	if (!d.isValid()) return "";
+	return d.fromNow();
+};
+
+/** Shared Chart.js options for the combo (bar + line) charts. */
+function comboOptions({ text, grid, xTitle, tooltipLabel, tooltipTitle, maxTicks, showAllTicks }) {
+	const muted = { size: 11, weight: "600" };
+	return {
+		maintainAspectRatio: false,
+		responsive: true,
+		interaction: { mode: "index", intersect: false },
+		layout: { padding: { top: 6, right: 4 } },
+		plugins: {
+			legend: {
+				position: "top",
+				align: "start",
+				labels: {
+					color: text,
+					usePointStyle: true,
+					pointStyle: "rectRounded",
+					boxWidth: 10,
+					boxHeight: 10,
+					padding: 16,
+					font: { size: 12, weight: "600" },
+				},
+			},
+			tooltip: {
+				enabled: false,
+				external: externalTooltip,
+				animation: false,
+				callbacks: tooltipTitle
+					? { label: tooltipLabel, title: tooltipTitle }
+					: { label: tooltipLabel },
+			},
+			zoom: {
+				zoom: { wheel: { enabled: true }, pinch: { enabled: true }, mode: "x" },
+				pan: { enabled: true, mode: "x" },
+			},
+		},
+		animation: REVEAL_ANIMATION,
+		normalized: true,
+		scales: {
+			x: {
+				title: { display: !!xTitle, text: xTitle, color: text, font: muted },
+				ticks: {
+					color: text,
+					font: muted,
+					autoSkip: !showAllTicks,
+					maxRotation: showAllTicks ? 35 : 0,
+					maxTicksLimit: maxTicks,
+				},
+				grid: { display: false },
+				border: { color: grid },
+			},
+			y: {
+				title: { display: true, text: "Tie-lines", color: text, font: muted },
+				beginAtZero: true,
+				grace: "8%",
+				ticks: { color: text, precision: 0, font: muted, padding: 6 },
+				grid: { color: grid, drawTicks: false },
+				border: { display: false, dash: [4, 4] },
+			},
+			y1: {
+				position: "right",
+				beginAtZero: true,
+				grace: "8%",
+				title: { display: true, text: "% difference", color: text, font: muted },
+				ticks: { color: text, callback: (v) => v + "%", font: muted, padding: 6 },
+				grid: { drawOnChartArea: false, drawTicks: false },
+				border: { display: false },
+			},
+		},
+		elements: {
+			bar: { borderRadius: 6, borderSkipped: "bottom" },
+			line: { tension: 0.4, cubicInterpolationMode: "monotone" },
+			point: { radius: 3, hoverRadius: 6, borderWidth: 2 },
+		},
+	};
+}
+
+const barGradient = (color) => (ctx) => {
+	const { chart } = ctx;
+	const { ctx: c, chartArea } = chart;
+	if (!chartArea) return alpha(color, 0.85);
+	const g = c.createLinearGradient(0, chartArea.bottom, 0, chartArea.top);
+	g.addColorStop(0, alpha(color, 0.55));
+	g.addColorStop(1, alpha(color, 0.95));
+	return g;
+};
+
+const lineGradient = (color) => (ctx) => {
+	const { chart } = ctx;
+	const { ctx: c, chartArea } = chart;
+	if (!chartArea) return alpha(color, 0.15);
+	const g = c.createLinearGradient(0, chartArea.top, 0, chartArea.bottom);
+	g.addColorStop(0, alpha(color, 0.32));
+	g.addColorStop(1, alpha(color, 0));
+	return g;
+};
 
 function Dashboard(params) {
-	const search = useLocation().search;
-	const id = new URLSearchParams(search).get("token");
-	const [page_hide, setpage_hide] = useState(true);
-	params.var1(page_hide);
+	const { themeVersion } = useTheme();
+	const { user } = params;
+	const Person_Name = user?.name;
+	const User_id = user?.id;
+	const Department = user?.dept;
+
 	const [meter_date, setmeter_date] = useState();
 	const [scada_db_date, setscada_db_date] = useState();
 	const [meter_folder_date, setmeter_folder_date] = useState();
-	const [User_id, setUser_id] = useState();
-	const [Person_Name, setPerson_Name] = useState();
-	const [Department, setDepartment] = useState();
-	// const [isAdmin, setisAdmin] = useState(false);
-	const [blocked, setBlocked] = useState(false);
-	const [loading_show, setloading_show] = useState(true);
+	const [loading, setLoading] = useState(false);
+	const [loadingLabel, setLoadingLabel] = useState("Loading data…");
+	const [now, setNow] = useState(new Date());
 
-	const [chartData, setChartData] = useState({});
-	const [chartOptions, setChartOptions] = useState({});
 	const [maxdate, setMaxdate] = useState(null);
 	const [dates, setDates] = useState(null);
 	const [error_percent, seterror_percent] = useState(3);
 	const [blocks, setblocks] = useState(70);
-
 	const [onedate, setOnedate] = useState(null);
 	const [one_error, setOneError] = useState(3);
 
-	const [chartData1, setChartData1] = useState({});
-	const [chartOptions1, setChartOptions1] = useState({});
-
-	const [chartData2, setChartData2] = useState({});
-	const [chartOptions2, setChartOptions2] = useState({});
+	const [rangeData, setRangeData] = useState(null);
+	const [dayData, setDayData] = useState(null);
 
 	useEffect(() => {
-		if (!id) {
-			setpage_hide(false);
-			params.var2("Invalid_Token");
-			return;
-		}
+		const t = setInterval(() => setNow(new Date()), 30000);
+		return () => clearInterval(t);
+	}, []);
 
+	useEffect(() => {
 		const fetchDashboardData = async () => {
 			try {
 				const { data } = await axios.post("/dashboard");
@@ -65,14 +201,10 @@ function Dashboard(params) {
 					const meterDateRaw = data[0]?.meter_date?.[0]?.date;
 					const scadaDateRaw = data[0]?.scada_db_date?.[0]?.Date;
 					setmeter_date({
-						date: meterDateRaw
-							? moment(meterDateRaw).format("DD-MM-YYYY")
-							: "-",
+						date: meterDateRaw ? moment(meterDateRaw).format("DD-MM-YYYY") : "-",
 					});
 					setscada_db_date({
-						Date: scadaDateRaw
-							? moment(scadaDateRaw).format("DD-MM-YYYY")
-							: "-",
+						Date: scadaDateRaw ? moment(scadaDateRaw).format("DD-MM-YYYY") : "-",
 					});
 					setmeter_folder_date(data[0]?.meter_folder_date || []);
 					const meterDate = meterDateRaw ? new Date(meterDateRaw) : null;
@@ -89,68 +221,14 @@ function Dashboard(params) {
 			} catch {}
 		};
 
-		const verifyToken = async () => {
-			try {
-				const { data } = await axios.get("https://sso.erldc.in:5000/verify", {
-					headers: { Token: id },
-				});
-				if (data === "User has logout" || data === "Bad Token") {
-					alert(
-						data === "User has logout"
-							? "User Logged-out, Please login via SSO again"
-							: "Unauthorised Access, Please login via SSO again"
-					);
-					window.location = "https://sso.erldc.in";
-					setpage_hide(true);
-					return;
-				}
-				const decoded = jwtDecode(data["Final_Token"], "it@posoco");
-				if (!decoded["Login"] && decoded["Reason"] === "Session Expired") {
-					alert("Session Expired, Please Login Again via SSO");
-					try {
-						await axios.post("https://sso.erldc.in:5000/1ogout", {
-							headers: { token: id },
-						});
-					} catch {}
-					window.location = "https://sso.erldc.in:3000";
-					return;
-				}
-				setUser_id(decoded["User"]);
-				setpage_hide(!decoded["Login"]);
-				setPerson_Name(decoded["Person_Name"]);
-				const dept = decoded["Department"];
-				const deptMap = {
-					"IT-TS": "Information Technology (IT)",
-					IT: "Information Technology (IT)",
-					MO: "Market Operation (MO)",
-					"MO-I": "Market Operation (MO)",
-					"MO-II": "Market Operation (MO)",
-					"MO-III": "Market Operation (MO)",
-					"MO-IV": "Market Operation (MO)",
-					MIS: "System Operation (SO)",
-					SS: "System Operation (SO)",
-					CR: "Control Room (CR)",
-					SO: "System Operation (SO)",
-					SCADA: "SCADA",
-					CS: "Contracts & Services (CS)",
-					TS: "Technical Services (TS)",
-					HR: "Human Resource (HR)",
-					COMMUNICATION: "Communication",
-					"F&A": "Finance & Accounts (F&A)",
-				};
-				setDepartment(deptMap[dept] || dept);
-			} catch {}
-		};
-
-		params.var2(id);
-
 		fetchDashboardData();
-		verifyToken();
-	}, [id]);
+	}, []);
 
+	// Constituent-wise summary over a date range
 	useEffect(() => {
-		if (dates && dates.length === 2 && dates[0] !== null && dates[1] !== null) {
+		if (dates && dates.length === 2 && dates[0] && dates[1]) {
 			const [startDate, endDate] = dates;
+			setRangeData(null);
 			(async () => {
 				try {
 					const { data } = await axios.post(
@@ -161,425 +239,7 @@ function Dashboard(params) {
 						)}&blocks=${blocks}&error_percent=${error_percent}`,
 						{}
 					);
-
-					if (!data) return;
-
-					const documentStyle = getComputedStyle(document.documentElement);
-
-					// Pie Chart Data (visually appealing, matching bar chart style)
-					setChartData({
-						labels: [
-							`T-L with Diff. (${data.total_count[0]})`,
-							`T-L within Reasonable Diff. (${
-								data.total_count[1] - data.total_count[0]
-							})`,
-						],
-						datasets: [
-							{
-								data: [
-									data.total_count[0],
-									data.total_count[1] - data.total_count[0],
-								],
-								backgroundColor: [
-									documentStyle.getPropertyValue("--red-300"),
-									documentStyle.getPropertyValue("--green-300"),
-								],
-								borderColor: [
-									documentStyle.getPropertyValue("--red-500"),
-									documentStyle.getPropertyValue("--green-500"),
-								],
-								hoverBackgroundColor: [
-									documentStyle.getPropertyValue("--red-200"),
-									documentStyle.getPropertyValue("--green-200"),
-								],
-								borderWidth: 3,
-								borderRadius: 12,
-								hoverOffset: 16,
-							},
-						],
-					});
-					setChartOptions({
-						responsive: true,
-						maintainAspectRatio: false,
-						plugins: {
-							legend: {
-								labels: {
-									color: documentStyle.getPropertyValue("--text-color"),
-									font: { size: 15, weight: "bold" },
-									usePointStyle: true,
-									padding: 20,
-								},
-								position: "top",
-								align: "center",
-							},
-							title: {
-								display: true,
-								text: "Tie-Lines Summary (298 Tie-Lines)",
-								color: documentStyle.getPropertyValue("--text-color"),
-								font: { size: 20, weight: "bold" },
-								padding: { top: 10, bottom: 30 },
-							},
-							tooltip: {
-								enabled: true,
-								backgroundColor: "#222",
-								titleColor: "#fff",
-								bodyColor: "#fff",
-								borderColor: "#aaa",
-								borderWidth: 1,
-								padding: 12,
-								caretSize: 8,
-								displayColors: true,
-								callbacks: {
-									label: (context) => {
-										const total = data.total_count[1];
-										const value = context.parsed;
-										const percent = ((value / total) * 100).toFixed(2);
-										return `${context.label}: ${value} (${percent}%)`;
-									},
-								},
-							},
-							datalabels: {
-								display: true,
-								color: "#222",
-								font: { weight: "bold", size: 13 },
-								anchor: "end",
-								align: "end",
-								formatter: (value, ctx) => {
-									const total = ctx.chart.data.datasets[0].data.reduce(
-										(a, b) => a + b,
-										0
-									);
-									return ((value / total) * 100).toFixed(1) + "%";
-								},
-							},
-						},
-						animation: {
-							animateRotate: true,
-							animateScale: true,
-							duration: 1200,
-							easing: "easeInOutQuart",
-						},
-						layout: {
-							padding: {
-								left: 10,
-								right: 10,
-								top: 10,
-								bottom: 10,
-							},
-						},
-					});
-
-					// Prepare summary and name_object
-					const summary = {};
-					const name_object = {};
-					for (const [k, v] of Object.entries(data)) {
-						if (k === "total_count") continue;
-						summary[k] = [
-							v.length,
-							v.filter((i) => i[1] === 0).length,
-							v.filter((i) => i[1] === 1).length,
-						];
-						const map = {};
-						for (const [name, val] of v) {
-							map[name] = map[name] || new Set();
-							map[name].add(val);
-						}
-						name_object[k] = [
-							Object.entries(map)
-								.filter(([_, set]) => set.has(0))
-								.map(([name, set]) => `${name} To End`),
-							Object.entries(map)
-								.filter(([_, set]) => set.has(1))
-								.map(([name]) => `${name} Far End`),
-						];
-					}
-					console.log(name_object);
-					// Chart labels and keys
-					const chartLabels = [
-						"BIHAR",
-						"DVC",
-						"ODISHA",
-						"JHARKHAND",
-						"SIKKIM",
-						"WEST-BENGAL",
-						"NTPC ER1",
-						"NTPC ODISHA",
-						"PG ER1",
-						"PG ER2",
-						"PG ODISHA PROJECT",
-					];
-					const chartKeys = [
-						"BH",
-						"DV",
-						"GR",
-						"JH",
-						"SI",
-						"WB",
-						"NTPC_ER_1",
-						"NTPC_ODISHA",
-						"PG_ER1",
-						"PG_ER2",
-						"PG_odisha_project",
-					];
-					const chartDivisors = [85, 32, 52, 35, 4, 52, 2, 0, 144, 76, 64];
-
-					// Line/Bar Chart Data
-					setChartData1({
-						labels: chartLabels,
-						datasets: [
-							{
-								type: "line",
-								label: "% of Tie-Lines with Difference",
-								borderColor: documentStyle.getPropertyValue("--green-500"),
-								backgroundColor: "rgba(34,197,94,0.15)",
-								borderWidth: 3,
-								pointBackgroundColor:
-									documentStyle.getPropertyValue("--green-500"),
-								pointBorderColor: "#fff",
-								pointRadius: 7,
-								pointHoverRadius: 10,
-								pointStyle: "rectRounded",
-								fill: true,
-								tension: 0.45,
-								data: chartKeys.map((k, i) =>
-									chartDivisors[i]
-										? (
-												((summary[k]?.[0] || 0) / chartDivisors[i]) *
-												100
-										  ).toFixed(2)
-										: 0
-								),
-								yAxisID: "y1",
-								order: 2,
-							},
-							{
-								type: "bar",
-								label: "To-End Tie-Lines with Difference",
-								backgroundColor: documentStyle.getPropertyValue("--pink-300"),
-								borderColor: documentStyle.getPropertyValue("--pink-500"),
-								borderWidth: 2,
-								borderRadius: 8,
-								barPercentage: 0.7,
-								categoryPercentage: 0.6,
-								data: chartKeys.map((k) => summary[k]?.[1] || 0),
-								order: 1,
-							},
-							{
-								type: "bar",
-								label: "Far End Tie-Lines with Difference",
-								backgroundColor: documentStyle.getPropertyValue("--blue-300"),
-								borderColor: documentStyle.getPropertyValue("--blue-500"),
-								borderWidth: 2,
-								borderRadius: 8,
-								barPercentage: 0.7,
-								categoryPercentage: 0.6,
-								data: chartKeys.map((k) => summary[k]?.[2] || 0),
-								order: 1,
-							},
-						],
-					});
-
-					const textColor = documentStyle.getPropertyValue("--text-color");
-					const textColorSecondary = documentStyle.getPropertyValue(
-						"--text-color-secondary"
-					);
-					const surfaceBorder =
-						documentStyle.getPropertyValue("--surface-border");
-
-					setChartOptions1({
-						maintainAspectRatio: false,
-						aspectRatio: 0.6,
-						plugins: {
-							legend: {
-								labels: {
-									color: textColor,
-									font: { size: 15, weight: "bold" },
-									usePointStyle: true,
-									padding: 20,
-								},
-								position: "top",
-								align: "center",
-								onClick: (e, legendItem, legend) => {
-									const ci = legend.chart;
-									const index = legendItem.datasetIndex;
-									const meta = ci.getDatasetMeta(index);
-									meta.hidden =
-										meta.hidden === null
-											? !ci.data.datasets[index].hidden
-											: null;
-									ci.update();
-								},
-							},
-							title: {
-								display: true,
-								text: "SEM vs SCADA Difference Analysis Constituent-Wise",
-								color: textColor,
-								font: { size: 20, weight: "bold" },
-								padding: { top: 10, bottom: 30 },
-							},
-							tooltip: {
-								enabled: true,
-								mode: "nearest",
-								intersect: false,
-								backgroundColor: "#222",
-								titleColor: "#fff",
-								bodyColor: "#fff",
-								borderColor: "#aaa",
-								borderWidth: 1,
-								padding: 12,
-								caretSize: 8,
-								displayColors: true,
-								callbacks: {
-									label: (context) => {
-										const idx = chartLabels.indexOf(context.label);
-										const key = chartKeys[idx];
-										const display = chartLabels[idx];
-										// const names = name_object[key] || [];
-
-										if (context.dataset.type === "line") {
-											return [
-												"% of Tie-Line with Difference: " +
-													context.parsed.y +
-													"%",
-											];
-										} else {
-											if (
-												context.dataset.label ===
-												"To-End Tie-Lines with Difference"
-											) {
-												const names1 = name_object[key][0] || [];
-												return [
-													`${display} To End has: ${context.parsed.y} Tie-Lines`,
-													...names1,
-												];
-											} else {
-												const names2 = name_object[key][1] || [];
-												return [
-													`${display} Far End has: ${context.parsed.y} Tie-Lines`,
-													...names2,
-												];
-											}
-										}
-									},
-								},
-							},
-
-							datalabels: {
-								display: true,
-								color: "#222",
-								font: { weight: "bold", size: 13 },
-								anchor: "end",
-								align: "top",
-								formatter: (value, ctx) => {
-									if (ctx.dataset.type === "line") {
-										return value + "%";
-									}
-									return value;
-								},
-							},
-							zoom: {
-								zoom: {
-									wheel: { enabled: true },
-									pinch: { enabled: true },
-									mode: "xy",
-								},
-								pan: {
-									enabled: true,
-									mode: "xy",
-								},
-							},
-						},
-						hover: { mode: "nearest", intersect: true, animationDuration: 400 },
-						animation: {
-							duration: 1200,
-							easing: "easeInOutQuart",
-						},
-						scales: {
-							x: {
-								title: {
-									display: true,
-									text: "Constituents",
-									color: textColor,
-									font: { size: 16, weight: "bold" },
-								},
-								ticks: {
-									color: textColorSecondary,
-									font: { size: 13, weight: "bold" },
-									autoSkip: false,
-									maxRotation: 30,
-									minRotation: 0,
-								},
-								grid: {
-									color: surfaceBorder,
-									borderDash: [4, 4],
-								},
-							},
-							y: {
-								title: {
-									display: true,
-									text: "No. of Tie-Lines with Difference",
-									color: textColor,
-									font: { size: 15, weight: "bold" },
-								},
-								type: "linear",
-								display: true,
-								position: "left",
-								ticks: {
-									color: textColorSecondary,
-									font: { size: 13 },
-									stepSize: 1,
-									beginAtZero: true,
-								},
-								grid: {
-									color: surfaceBorder,
-									drawBorder: true,
-									borderDash: [4, 4],
-								},
-							},
-							y1: {
-								title: {
-									display: true,
-									text: "% of Tie-Lines with Difference",
-									color: textColor,
-									font: { size: 15, weight: "bold" },
-								},
-								type: "linear",
-								display: true,
-								position: "right",
-								ticks: {
-									color: textColorSecondary,
-									font: { size: 13 },
-									callback: (val) => val + "%",
-									beginAtZero: true,
-								},
-								grid: {
-									drawOnChartArea: false,
-								},
-							},
-						},
-						layout: {
-							padding: {
-								left: 10,
-								right: 10,
-								top: 10,
-								bottom: 10,
-							},
-						},
-						responsive: true,
-						elements: {
-							bar: {
-								borderSkipped: false,
-								borderRadius: 8,
-							},
-							point: {
-								radius: 7,
-								hoverRadius: 10,
-								backgroundColor: documentStyle.getPropertyValue("--green-300"),
-								borderColor: "#fff",
-								borderWidth: 2,
-							},
-						},
-					});
+					if (data) setRangeData(data);
 				} catch (error) {
 					console.error(error);
 				}
@@ -587,903 +247,608 @@ function Dashboard(params) {
 		}
 	}, [dates, blocks, error_percent]);
 
+	// Block-wise analysis for a single day
 	useEffect(() => {
-		setBlocked(true);
-		setloading_show(false);
-		if (onedate) {
-			(async () => {
-				try {
-					const { data } = await axios.post(
-						`/dashboard_names_daywise?date=${moment(onedate).format(
-							"YYYY-MM-DD"
-						)}&blocks=${blocks}&error_percent=${one_error}`,
-						{}
-					);
-
-					if (!data) return;
-					setBlocked(false);
-					setloading_show(true);
-
-					const documentStyle = getComputedStyle(document.documentElement);
-
-					// Prepare summary and name_object
-
-					// Chart labels and keys
-					const chartLabels = data[2];
-
-					// Line/Bar Chart Data
-					setChartData2({
-						labels: chartLabels,
-						datasets: [
-							{
-								type: "line",
-								label: "Max % of Difference",
-								borderColor: documentStyle.getPropertyValue("--green-500"),
-								backgroundColor: "rgba(34,197,94,0.15)",
-								borderWidth: 3,
-								pointBackgroundColor:
-									documentStyle.getPropertyValue("--green-500"),
-								pointBorderColor: "#fff",
-								pointRadius: 7,
-								pointHoverRadius: 10,
-								pointStyle: "rectRounded",
-								fill: false,
-								tension: 0.45,
-								data: data[3],
-								yAxisID: "y1",
-								order: 2,
-							},
-							{
-								type: "bar",
-								label: "Number of Tie-Lines with Difference",
-								backgroundColor: documentStyle.getPropertyValue("--blue-300"),
-								borderColor: documentStyle.getPropertyValue("--blue-500"),
-								borderWidth: 2,
-								borderRadius: 8,
-								barPercentage: 0.7,
-								categoryPercentage: 0.6,
-								data: data[1],
-								order: 1,
-							},
-						],
-					});
-
-					const textColor = documentStyle.getPropertyValue("--text-color");
-					const textColorSecondary = documentStyle.getPropertyValue(
-						"--text-color-secondary"
-					);
-					const surfaceBorder =
-						documentStyle.getPropertyValue("--surface-border");
-
-					setChartOptions2({
-						maintainAspectRatio: false,
-						aspectRatio: 0.6,
-						plugins: {
-							legend: {
-								labels: {
-									color: textColor,
-									font: { size: 15, weight: "bold" },
-									usePointStyle: true,
-									padding: 20,
-								},
-								position: "top",
-								align: "center",
-								onClick: (e, legendItem, legend) => {
-									const ci = legend.chart;
-									const index = legendItem.datasetIndex;
-									const meta = ci.getDatasetMeta(index);
-									meta.hidden =
-										meta.hidden === null
-											? !ci.data.datasets[index].hidden
-											: null;
-									ci.update();
-								},
-							},
-							title: {
-								display: true,
-								text: "SEM vs SCADA Difference Analysis Block-Wise",
-								color: textColor,
-								font: { size: 20, weight: "bold" },
-								padding: { top: 10, bottom: 30 },
-							},
-							tooltip: {
-								enabled: true,
-								mode: "nearest",
-								intersect: false,
-								backgroundColor: "#222",
-								titleColor: "#fff",
-								bodyColor: "#fff",
-								borderColor: "#aaa",
-								borderWidth: 1,
-								padding: 12,
-								caretSize: 8,
-								displayColors: true,
-								callbacks: {
-									label: (context) => {
-										// console.log(context);
-										const idx = Number(context.label);
-										// const key = chartKeys[idx];
-										const display = "Block No: " + idx;
-										const names = data[0][idx - 1] || [];
-
-										if (context.dataset.type === "line") {
-											return ["Max % of Difference: " + context.parsed.y + "%"];
-										} else {
-											return [
-												`${display} has ${context.parsed.y} Tie-Lines`,
-												...names,
-											];
-										}
-									},
-								},
-							},
-
-							datalabels: {
-								display: true,
-								color: "#222",
-								font: { weight: "bold", size: 13 },
-								anchor: "end",
-								align: "top",
-								formatter: (value, ctx) => {
-									if (ctx.dataset.type === "line") {
-										return value + "%";
-									}
-									return value;
-								},
-							},
-							zoom: {
-								zoom: {
-									wheel: { enabled: true },
-									pinch: { enabled: true },
-									mode: "xy",
-								},
-								pan: {
-									enabled: true,
-									mode: "xy",
-								},
-							},
-						},
-						hover: { mode: "nearest", intersect: true, animationDuration: 400 },
-						animation: {
-							duration: 1200,
-							easing: "easeInOutQuart",
-						},
-						scales: {
-							x: {
-								title: {
-									display: true,
-									text: "Blocks",
-									color: textColor,
-									font: { size: 16, weight: "bold" },
-								},
-								ticks: {
-									color: textColorSecondary,
-									font: { size: 13, weight: "bold" },
-									autoSkip: false,
-									maxRotation: 30,
-									minRotation: 0,
-								},
-								grid: {
-									color: surfaceBorder,
-									borderDash: [4, 4],
-								},
-							},
-							y: {
-								title: {
-									display: true,
-									text: "No. of Tie-Lines with Difference",
-									color: textColor,
-									font: { size: 15, weight: "bold" },
-								},
-								type: "linear",
-								display: true,
-								position: "left",
-								ticks: {
-									color: textColorSecondary,
-									font: { size: 13 },
-									stepSize: 1,
-									beginAtZero: true,
-								},
-								grid: {
-									color: surfaceBorder,
-									drawBorder: true,
-									borderDash: [4, 4],
-								},
-							},
-							y1: {
-								title: {
-									display: true,
-									text: "% of Tie-Lines with Difference",
-									color: textColor,
-									font: { size: 15, weight: "bold" },
-								},
-								type: "linear",
-								display: true,
-								position: "right",
-								ticks: {
-									color: textColorSecondary,
-									font: { size: 13 },
-									callback: (val) => val + "%",
-									beginAtZero: true,
-								},
-								grid: {
-									drawOnChartArea: false,
-								},
-							},
-						},
-						layout: {
-							padding: {
-								left: 10,
-								right: 10,
-								top: 10,
-								bottom: 10,
-							},
-						},
-						responsive: true,
-						elements: {
-							bar: {
-								borderSkipped: false,
-								borderRadius: 8,
-							},
-							point: {
-								radius: 7,
-								hoverRadius: 10,
-								backgroundColor: documentStyle.getPropertyValue("--green-500"),
-								borderColor: "#fff",
-								borderWidth: 2,
-							},
-						},
-					});
-				} catch (error) {
-					console.error(error);
-				}
-			})();
-		}
+		if (!onedate) return;
+		setLoadingLabel("Analysing block-wise differences…");
+		setLoading(true);
+		(async () => {
+			try {
+				const { data } = await axios.post(
+					`/dashboard_names_daywise?date=${moment(onedate).format(
+						"YYYY-MM-DD"
+					)}&blocks=${blocks}&error_percent=${one_error}`,
+					{}
+				);
+				if (data) setDayData(data);
+			} catch (error) {
+				console.error(error);
+			} finally {
+				setLoading(false);
+			}
+		})();
 	}, [onedate, blocks, one_error]);
 
+	/* --------------------------------------------- derived chart models */
+	const summary = useMemo(() => {
+		if (!rangeData) return null;
+		const s = {};
+		const names = {};
+		for (const [k, v] of Object.entries(rangeData)) {
+			if (k === "total_count") continue;
+			s[k] = [
+				v.length,
+				v.filter((i) => i[1] === 0).length,
+				v.filter((i) => i[1] === 1).length,
+			];
+			const map = {};
+			for (const [name, val] of v) {
+				map[name] = map[name] || new Set();
+				map[name].add(val);
+			}
+			names[k] = [
+				Object.entries(map)
+					.filter(([, set]) => set.has(0))
+					.map(([name]) => `${name} To End`),
+				Object.entries(map)
+					.filter(([, set]) => set.has(1))
+					.map(([name]) => `${name} Far End`),
+			];
+		}
+		const withDiff = rangeData.total_count?.[0] || 0;
+		const total = rangeData.total_count?.[1] || 0;
+		return { s, names, withDiff, total, ok: Math.max(total - withDiff, 0) };
+	}, [rangeData]);
+
+	const topConstituents = useMemo(() => {
+		if (!summary) return [];
+		return CHART_KEYS.map((k, i) => ({
+			name: CHART_LABELS[i],
+			count: summary.s[k]?.[0] || 0,
+			pct: CHART_DIVISORS[i] ? ((summary.s[k]?.[0] || 0) / CHART_DIVISORS[i]) * 100 : 0,
+		}))
+			.filter((c) => c.pct > 0)
+			.sort((x, y) => y.pct - x.pct)
+			.slice(0, 4);
+	}, [summary]);
+
+	const constituentChart = useMemo(() => {
+		if (!summary) return null;
+		const { s, names } = summary;
+		const c1 = css("--chart-1"),
+			c2 = css("--chart-2"),
+			c4 = css("--chart-4");
+		const text = css("--chart-text");
+		const grid = css("--chart-grid");
+		const surface = css("--surface") || "#fff";
+		return {
+			data: {
+				labels: CHART_LABELS,
+				datasets: [
+					{
+						type: "line",
+						label: "% of tie-lines with difference",
+						borderColor: c4,
+						backgroundColor: c4,
+						pointBackgroundColor: surface,
+						pointBorderColor: c4,
+						pointRadius: 4,
+						borderWidth: 2.5,
+						fill: false,
+						data: CHART_KEYS.map((k, i) =>
+							CHART_DIVISORS[i]
+								? (((s[k]?.[0] || 0) / CHART_DIVISORS[i]) * 100).toFixed(2)
+								: 0
+						),
+						yAxisID: "y1",
+						order: 0,
+					},
+					{
+						type: "bar",
+						label: "To-end with difference",
+						backgroundColor: barGradient(c2),
+						hoverBackgroundColor: c2,
+						data: CHART_KEYS.map((k) => s[k]?.[1] || 0),
+						barPercentage: 0.9,
+						categoryPercentage: 0.6,
+						maxBarThickness: 26,
+						order: 1,
+					},
+					{
+						type: "bar",
+						label: "Far-end with difference",
+						backgroundColor: barGradient(c1),
+						hoverBackgroundColor: c1,
+						data: CHART_KEYS.map((k) => s[k]?.[2] || 0),
+						barPercentage: 0.9,
+						categoryPercentage: 0.6,
+						maxBarThickness: 26,
+						order: 1,
+					},
+				],
+			},
+			options: comboOptions({
+				text,
+				grid,
+				showAllTicks: true,
+				tooltipLabel: (context) => {
+					const idx = context.dataIndex;
+					const key = CHART_KEYS[idx];
+					if (context.dataset.type === "line")
+						return `${context.dataset.label}: ${context.parsed.y}%`;
+					const list =
+						context.datasetIndex === 1
+							? names[key]?.[0] || []
+							: names[key]?.[1] || [];
+					return [`${context.dataset.label}: ${context.parsed.y}`, ...list];
+				},
+			}),
+		};
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [summary, themeVersion]);
+
+	const blockChart = useMemo(() => {
+		if (!dayData) return null;
+		const c1 = css("--chart-1"),
+			c4 = css("--chart-4");
+		const text = css("--chart-text");
+		const grid = css("--chart-grid");
+		return {
+			data: {
+				labels: dayData[2],
+				datasets: [
+					{
+						type: "line",
+						label: "Max % difference",
+						borderColor: c4,
+						backgroundColor: lineGradient(c4),
+						pointRadius: 0,
+						pointHoverRadius: 5,
+						pointBackgroundColor: c4,
+						borderWidth: 2,
+						fill: true,
+						data: dayData[3],
+						yAxisID: "y1",
+						order: 0,
+					},
+					{
+						type: "bar",
+						label: "Tie-lines with difference",
+						backgroundColor: barGradient(c1),
+						hoverBackgroundColor: c1,
+						data: dayData[1],
+						barPercentage: 0.85,
+						categoryPercentage: 0.9,
+						borderRadius: 4,
+						order: 1,
+					},
+				],
+			},
+			options: comboOptions({
+				text,
+				grid,
+				xTitle: "Time block",
+				maxTicks: 24,
+				tooltipTitle: (items) => `Time block ${items[0]?.label ?? ""}`,
+				tooltipLabel: (context) => {
+					if (context.dataset.type === "line")
+						return `Max difference: ${context.parsed.y}%`;
+					const idx = Number(context.label);
+					const list = dayData[0]?.[idx - 1] || [];
+					return [`${context.parsed.y} tie-lines with difference`, ...list];
+				},
+			}),
+		};
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [dayData, themeVersion]);
+
+	const worst = useMemo(() => {
+		if (!summary) return null;
+		let best = null;
+		CHART_KEYS.forEach((k, i) => {
+			if (!CHART_DIVISORS[i]) return;
+			const pct = ((summary.s[k]?.[0] || 0) / CHART_DIVISORS[i]) * 100;
+			if (!best || pct > best.pct) best = { name: CHART_LABELS[i], pct };
+		});
+		return best ? { ...best, pct: best.pct.toFixed(1) } : null;
+	}, [summary]);
+
+	const blockStats = useMemo(() => {
+		if (!dayData) return null;
+		const counts = (dayData[1] || []).map(Number);
+		const maxes = (dayData[3] || []).map(Number);
+		const affected = counts.filter((c) => c > 0).length;
+		const peak = counts.length ? Math.max(...counts) : 0;
+		const peakBlock = counts.indexOf(peak);
+		return {
+			affected,
+			blocks: counts.length,
+			peak,
+			peakBlock: peakBlock >= 0 ? dayData[2]?.[peakBlock] : "-",
+			maxPct: maxes.length ? Math.max(...maxes.filter((n) => !isNaN(n))) : 0,
+		};
+	}, [dayData]);
+
 	const folder_delete = () => {
+		setLoadingLabel("Deleting folder files…");
+		setLoading(true);
 		axios
 			.post("/folder_delete")
-			.then((response) => {
-				alert(response.data);
-				setBlocked(false);
-				setloading_show(true);
-			})
-			.catch((error) => {});
+			.then((response) => alert(response.data))
+			.catch(() => {})
+			.finally(() => setLoading(false));
 	};
+
+	const askDelete = () =>
+		confirmDialog({
+			header: "Delete meter folder files?",
+			message:
+				"This removes the meter files stored in the upload folder. This cannot be undone.",
+			icon: "pi pi-exclamation-triangle",
+			acceptClassName: "p-button-danger",
+			acceptLabel: "Delete",
+			rejectLabel: "Cancel",
+			accept: folder_delete,
+		});
+
+	const healthPct =
+		summary && summary.total ? Math.round((summary.ok / summary.total) * 100) : 0;
+	const folderDate =
+		meter_folder_date && meter_folder_date.length > 0
+			? meter_folder_date[0].meter_folder_date
+			: "-";
+
+	/* -------------------------------------------------------------- UI */
+	const stats = [
+		{
+			label: "SCADA DB up to",
+			value: scada_db_date?.Date,
+			icon: "pi pi-database",
+			tone: "blue",
+		},
+		{
+			label: "Meter DB up to",
+			value: meter_date?.date,
+			icon: "pi pi-server",
+			tone: "green",
+		},
+		{
+			label: "Meter folder up to",
+			value: folderDate,
+			icon: "pi pi-folder-open",
+			tone: "amber",
+		},
+	];
 
 	return (
 		<>
-			{/* Loader Overlay */}
-			{!loading_show && (
-				<div
-					className="loader-overlay"
-					aria-busy="true"
-					aria-label="Loading content"
-				>
-					<div
-						className="loader"
-						role="alert"
-						aria-live="assertive"
-						aria-atomic="true"
-					>
-						<div className="spinner spinner-shadow">
-							{/* <div className="spinner-half spinner-blue"></div>
-							<div className="spinner-half spinner-orange"></div> */}
-						</div>
-						<span className="visually-hidden">Loading...</span>
+			<Loader show={loading} label={loadingLabel} />
+			<ConfirmDialog />
+
+			{/* ---------------------------------------------------- Hero */}
+			<section className="hero">
+				<HeroScene />
+				<div className="hero-content">
+					<div className="hero-text">
+						<span className="hero-eyebrow">
+							<span className="live-dot" />
+							{moment(now).format("ddd, DD MMM YYYY · hh:mm A")}
+						</span>
+						<h1 className="hero-name">
+							{greeting(now)}, {Person_Name ? `${Person_Name}!` : "Welcome!"}{" "}
+							<span className="wave" role="img" aria-label="wave">
+								👋
+							</span>
+						</h1>
+						<p className="hero-sub">
+							ERLDC <strong>SEM vs SCADA</strong> Portal
+							{Department ? ` · ${Department}` : ""}
+							{User_id ? ` · ${User_id}` : ""}
+						</p>
 					</div>
+					<button
+						type="button"
+						className="hero-search"
+						onClick={params.onOpenPalette}
+					>
+						<i className="pi pi-search" />
+						<span>Search pages, tools or actions…</span>
+						<kbd>Ctrl K</kbd>
+					</button>
 				</div>
-			)}
+			</section>
 
-			<BlockUI blocked={blocked} fullScreen />
-
-			{/* Login Prompt */}
-			{page_hide && (
-				<div className="centered-content" style={{ minHeight: 300 }}>
-					<Fieldset
-						legend="Session Expired"
-						className="session-expired-fieldset"
-					>
-						<div
-							className="login-prompt-content"
-							style={{ textAlign: "center" }}
-						>
-							<Avatar
-								icon="pi pi-user"
-								className="avatar-error"
-								shape="circle"
-								aria-label="User Icon"
-							/>
-							<h2 className="session-expired-text" tabIndex={0}>
-								Please Login again via SSO
-							</h2>
-						</div>
-					</Fieldset>
-				</div>
-			)}
-
-			{/* Welcome Banner */}
-			{!page_hide && (
-				// <section
-				// 	className="welcome-banner"
-				// 	aria-live="polite"
-				// 	aria-atomic="true"
-				// 	aria-label="Welcome message"
-				// >
-				<span
-					className="scrolling-text"
-					tabIndex={0}
-					style={{ marginTop: "1rem", marginBottom: "-1rem" }}
-				>
-					Welcome&nbsp;
-					<strong>
-						Sh. {Person_Name} ({User_id})
-					</strong>
-					&nbsp;of&nbsp;<strong>{Department}</strong>
-				</span>
-				// </section>
-			)}
-
-			
-			<Divider align="left" hidden={!page_hide} style={{ marginTop: "-4%" }}>
-				<span className="dashboard-header">
-					<Avatar icon="pi pi-home" style={{ color: "black", backgroundColor: "transparent" }} />
-					Dashboard
-				</span>
-			</Divider>
-
-			{/* Dashboard Info (unchanged) */}
-			
-			{!page_hide && (
-				<section
-					className="dashboard-info-row"
-					aria-label="Dashboard info section"
-				>
+			{/* --------------------------------------------------- Stats */}
+			<div className="stat-grid">
+				{stats.map((s, i) => (
 					<div
-						className="dashboard-info-item"
-						tabIndex={0}
-						role="group"
-						aria-label="Scada DB Up-To:"
+						key={s.label}
+						className={`stat-card tone-${s.tone}`}
+						style={{ animationDelay: `${120 + i * 80}ms` }}
 					>
-						<Avatar
-							icon="pi pi-database"
-							style={{
-								backgroundColor: "#1976d2",
-								color: "#fff",
-								marginRight: 12,
-							}}
-							aria-hidden="true"
-						/>
+						<span className="stat-icon">
+							<i className={s.icon} />
+						</span>
 						<div>
-							<span className="info-label">Scada DB Up-To:</span>
-							<div className="info-value">{scada_db_date?.Date || "-"}</div>
-						</div>
-					</div>
-					<div
-						className="dashboard-info-item"
-						tabIndex={0}
-						role="group"
-						aria-label="Meter DB Up-To:"
-					>
-						<Avatar
-							icon="pi pi-server"
-							style={{
-								backgroundColor: "#388e3c",
-								color: "#fff",
-								marginRight: 12,
-							}}
-							aria-hidden="true"
-						/>
-						<div>
-							<span className="info-label">Meter DB Up-To:</span>
-							<div className="info-value">{meter_date?.date || "-"}</div>
-						</div>
-					</div>
-					<div
-						className="dashboard-info-item"
-						tabIndex={0}
-						role="group"
-						aria-label="Meter Folder Up-To:"
-					>
-						<Avatar
-							icon="pi pi-folder-open"
-							style={{
-								backgroundColor: "#fbc02d",
-								color: "#fff",
-								marginRight: 12,
-							}}
-							aria-hidden="true"
-						/>
-						<div>
-							<span className="info-label">Meter Folder Up-To:</span>
-							<div className="info-value">
-								{meter_folder_date && meter_folder_date.length > 0
-									? meter_folder_date[0].meter_folder_date
-									: "-"}
+							<div className="stat-label">{s.label}</div>
+							<div className="stat-value">
+								{s.value ? (
+									<>
+										{s.value}
+										<small>{relDays(s.value)}</small>
+									</>
+								) : (
+									<Skeleton width="8rem" height="1.4rem" />
+								)}
 							</div>
 						</div>
 					</div>
-					<div className="dashboard-info-item">
-						<Button
-							size="small"
-							rounded
-							raised
-							severity="danger"
-							label="Delete Folder Files"
-							icon="pi pi-trash"
-							onClick={() => {
-								folder_delete();
-								setBlocked(true);
-								setloading_show(false);
-							}}
-							style={{ minWidth: 160, fontWeight: 600 }}
-							aria-label="Delete Folder Files"
-						/>
-					</div>
-				</section>
-			)}
-
-			{/* Charts Section with your 4 rows layout */}
-			{!page_hide && (
-				<section
-					className="charts-section"
-					aria-label="Charts and controls"
-					style={{ marginTop: "-3%" }}
+				))}
+				<div
+					className="stat-card action tone-rose"
+					style={{ animationDelay: "360ms" }}
 				>
-					{/* Row 1: Main chart controls */}
-					<div className="charts-controls-row" style={{ marginTop: "-1.5%" }}>
-						<div className="charts-control">
-							<label htmlFor="percent" className="font-bold block mb-2">
-								Percent Difference:
-							</label>
+					<span className="stat-icon">
+						<i className="pi pi-trash" />
+					</span>
+					<div style={{ flex: 1 }}>
+						<div className="stat-label">Maintenance</div>
+						<div className="stat-value" style={{ fontSize: "0.95rem" }}>
+							Folder files
+						</div>
+					</div>
+					<Button
+						size="small"
+						severity="danger"
+						outlined
+						label="Clean up"
+						icon="pi pi-trash"
+						onClick={askDelete}
+						aria-label="Delete Folder Files"
+					/>
+				</div>
+			</div>
+
+			{/* ----------------------------------------------- Analytics */}
+			<section className="analytics">
+				<div className="an-head">
+					<div>
+						<h2>Difference Analytics</h2>
+						<p>
+							Tie-lines where SEM and SCADA differ by more than{" "}
+							<b>{error_percent ?? 0}%</b> for at least <b>{blocks ?? 0}</b> blocks
+						</p>
+					</div>
+					<div className="an-controls">
+						<label className="ctl" htmlFor="percent">
+							<span>Difference</span>
 							<InputNumber
-								showButtons
-								step={1}
-								size={2}
 								inputId="percent"
 								value={error_percent}
 								onValueChange={(e) => seterror_percent(e.value)}
 								suffix=" %"
 								max={100}
 								min={0}
-								style={{ width: 120 }}
-							/>
-						</div>
-
-						<div className="charts-control">
-							<label htmlFor="blocks" className="font-bold block mb-2">
-								Number of Blocks:
-							</label>
-							<InputNumber
 								showButtons
-								step={1}
-								size={5}
+								buttonLayout="horizontal"
+								incrementButtonIcon="pi pi-plus"
+								decrementButtonIcon="pi pi-minus"
+							/>
+						</label>
+						<label className="ctl" htmlFor="blocks">
+							<span>Min. blocks</span>
+							<InputNumber
 								inputId="blocks"
 								value={blocks}
 								onValueChange={(e) => setblocks(e.value)}
-								suffix=" Blocks"
 								min={0}
 								max={1000}
-								style={{ width: 140 }}
+								showButtons
+								buttonLayout="horizontal"
+								incrementButtonIcon="pi pi-plus"
+								decrementButtonIcon="pi pi-minus"
 							/>
-						</div>
-
-						<div className="charts-control" style={{ minWidth: 180 }}>
-							<label htmlFor="daterange" className="font-bold block mb-2">
-								Date Range:
-							</label>
+						</label>
+						<label className="ctl ctl-date" htmlFor="daterange">
+							<span>Period</span>
 							<Calendar
+								inputId="daterange"
 								maxDate={maxdate}
-								showIcon
 								value={dates}
 								onChange={(e) => setDates(e.value)}
 								selectionMode="range"
 								readOnlyInput
 								hideOnRangeSelection
-								dateFormat="dd-mm-yy"
-								placeholder="Select Date Range"
-								inputId="daterange"
-								style={{ width: "50%" }}
+								dateFormat="dd M yy"
+								placeholder="Select date range"
+								showIcon
+								iconDisplay="input"
 							/>
-						</div>
+						</label>
 					</div>
+				</div>
 
-					{/* Row 2: Two charts side by side */}
-					<div className="charts-visuals-row" style={{ marginTop: "-3%" }}>
-						<div className="chart-container">
-							<Chart
-								type="pie"
-								data={chartData}
-								options={chartOptions}
-								style={{ width: "30vh", height: "40vh" }}
-							/>
+				<div className="kpi-row">
+					{[
+						{
+							label: "Total tie-lines",
+							value: summary?.total,
+							icon: "pi pi-share-alt",
+							tone: "blue",
+						},
+						{
+							label: "With difference",
+							value: summary?.withDiff,
+							sub: summary?.total
+								? `${(100 - healthPct).toFixed(0)}% of total`
+								: "",
+							icon: "pi pi-exclamation-triangle",
+							tone: "rose",
+						},
+						{
+							label: "Within limit",
+							value: summary?.ok,
+							sub: summary?.total ? `${healthPct}% of total` : "",
+							icon: "pi pi-check-circle",
+							tone: "green",
+						},
+						{
+							label: "Most affected",
+							value: worst?.name,
+							sub: worst ? `${worst.pct}% of its tie-lines` : "",
+							icon: "pi pi-map-marker",
+							tone: "amber",
+						},
+					].map((k, i) => (
+						<div
+							key={k.label}
+							className={`kpi tone-${k.tone}`}
+							style={{ animationDelay: `${i * 70}ms` }}
+						>
+							<span className="kpi-icon">
+								<i className={k.icon} />
+							</span>
+							<div className="kpi-body">
+								<span className="kpi-label">{k.label}</span>
+								{k.value !== undefined && k.value !== null ? (
+									<strong className="kpi-value">{k.value}</strong>
+								) : (
+									<Skeleton width="4rem" height="1.6rem" />
+								)}
+								{k.sub && <span className="kpi-sub">{k.sub}</span>}
+							</div>
 						</div>
+					))}
+				</div>
 
-						<div className="chart-container">
-							<Chart
-								type="line"
-								data={chartData1}
-								options={chartOptions1}
-								style={{ width: "150vh", height: "40vh" }}
-							/>
-						</div>
-					</div>
-
-					{/* Row 3: Secondary controls horizontally */}
-
-					{/* Row 4: Full width block-wise error analysis chart */}
-					<div
-						className="blockwise-chart-container"
-						style={{ marginTop: "-1.5%" }}
+				<div className="analytics-grid">
+					<Panel
+						title="Tie-line health"
+						icon="pi pi-chart-pie"
+						className="health-panel"
+						extra={summary && <HealthStatus total={summary.total} ok={summary.ok} />}
 					>
-						<div className="charts-controls-row secondary-controls">
-							<div className="charts-control">
-								<label htmlFor="percent2" className="font-bold block mb-2">
-									Percent Difference:
-								</label>
+						{summary ? (
+							<HealthCard
+								total={summary.total}
+								ok={summary.ok}
+								withDiff={summary.withDiff}
+								constituents={topConstituents}
+							/>
+						) : (
+							<div>
+								<Skeleton shape="circle" size="11rem" className="mx-auto mb-4" />
+								<div className="flex gap-2 mb-3">
+									<Skeleton height="4rem" />
+									<Skeleton height="4rem" />
+								</div>
+								<Skeleton height="1rem" className="mb-2" />
+								<Skeleton height="1rem" className="mb-2" />
+								<Skeleton height="1rem" />
+							</div>
+						)}
+					</Panel>
+
+					<Panel
+						title="Constituent-wise difference"
+						icon="pi pi-chart-bar"
+						extra={
+							<span className="chart-hint">
+								<i className="pi pi-search-plus" /> Scroll to zoom · drag to pan
+							</span>
+						}
+					>
+						{constituentChart ? (
+							<div className="chart-box" style={{ height: 380 }}>
+								<Chart
+									type="bar"
+									data={constituentChart.data}
+									options={constituentChart.options}
+								/>
+							</div>
+						) : (
+							<Skeleton height="380px" borderRadius="14px" />
+						)}
+					</Panel>
+				</div>
+
+				<Panel
+					title="Block-wise difference"
+					icon="pi pi-clock"
+					extra={
+						<div className="an-controls">
+							<label className="ctl" htmlFor="percent2">
+								<span>Difference</span>
 								<InputNumber
-									showButtons
-									step={1}
-									size={2}
 									inputId="percent2"
 									value={one_error}
 									onValueChange={(e) => setOneError(e.value)}
 									suffix=" %"
 									max={100}
 									min={0}
-									style={{ width: 120 }}
+									showButtons
+									buttonLayout="horizontal"
+									incrementButtonIcon="pi pi-plus"
+									decrementButtonIcon="pi pi-minus"
 								/>
-							</div>
-
-							<div className="charts-control" style={{ minWidth: 160 }}>
-								<label htmlFor="onedate" className="font-bold block mb-2">
-									Date:
-								</label>
+							</label>
+							<label className="ctl ctl-date" htmlFor="onedate">
+								<span>Date</span>
 								<Calendar
-									showIcon
+									inputId="onedate"
 									value={onedate}
 									onChange={(e) => setOnedate(e.value)}
 									maxDate={maxdate}
 									readOnlyInput
-									hideOnDateTimeSelect
-									dateFormat="dd-mm-yy"
-									placeholder="Select Date"
-									inputId="onedate"
-									style={{ width: "100%" }}
+									dateFormat="dd M yy"
+									placeholder="Select date"
+									showIcon
+									iconDisplay="input"
 								/>
+							</label>
+						</div>
+					}
+				>
+					{blockStats && (
+						<div className="mini-stats">
+							<div>
+								<span>Blocks affected</span>
+								<strong>
+									{blockStats.affected}
+									<small> / {blockStats.blocks}</small>
+								</strong>
+							</div>
+							<div>
+								<span>Peak tie-lines</span>
+								<strong>
+									{blockStats.peak}
+									<small> in block {blockStats.peakBlock}</small>
+								</strong>
+							</div>
+							<div>
+								<span>Max difference</span>
+								<strong>
+									{isFinite(blockStats.maxPct) ? blockStats.maxPct : 0}
+									<small>%</small>
+								</strong>
+							</div>
+							<div className="mini-hint">
+								<i className="pi pi-info-circle" /> Hover a bar to see the tie-lines ·
+								scroll to zoom
 							</div>
 						</div>
-						<Chart
-							type="line"
-							data={chartData2}
-							options={chartOptions2}
-							style={{
-								width: "100%",
-								height: "60vh",
-								minWidth: 400,
-								marginTop: "-2%",
-							}}
-						/>
-					</div>
-				</section>
-			)}
-
-			{/* CSS */}
-			<style jsx>{`
-				.loader-overlay {
-					position: fixed;
-					top: 0;
-					left: 0;
-					right: 0;
-					bottom: 0;
-					background: rgba(255, 255, 255, 0.9);
-					z-index: 9999;
-					display: flex;
-					align-items: center;
-					justify-content: center;
-					backdrop-filter: blur(6px);
-				}
-				.loader {
-					display: flex;
-					align-items: center;
-					justify-content: center;
-					height: 100vh;
-				}
-				.spinner {
-					position: relative;
-					width: 225px;
-					height: 225px;
-					display: flex;
-					align-items: center;
-					justify-content: center;
-				}
-				.spinner-shadow {
-					box-shadow: 0 0 30px 10px #1976d2,
-						0 8px 40px 0 rgba(25, 118, 210, 0.25),
-						0 1.5px 8px 0 rgba(0, 0, 0, 0.08);
-				}
-				.spinner-half {
-					position: absolute;
-					top: 0;
-					left: 0;
-					width: 210px;
-					height: 210px;
-					border-radius: 50%;
-					border: 8px solid transparent;
-					border-top: 8px solid;
-					animation: spin 1.1s linear infinite;
-				}
-				// .spinner-blue {
-				// 	border-top-color: #1976d2;
-				// 	z-index: 2;
-				// 	animation-delay: 0s;
-				// }
-				// .spinner-orange {
-				// 	border-top-color: #ff9800;
-				// 	z-index: 1;
-				// 	animation-delay: 0.55s;
-				// }
-				@keyframes spin {
-					0% {
-						transform: rotate(0deg);
-					}
-					100% {
-						transform: rotate(360deg);
-					}
-				}
-
-				.centered-content {
-					display: flex;
-					justify-content: center;
-					align-items: center;
-					min-height: 180px;
-					padding: 1rem;
-				}
-				.session-expired-fieldset {
-					max-width: 380px;
-					margin: auto;
-					// box-shadow: 0 3px 14px rgba(244, 67, 54, 0.3);
-					border-radius: 14px;
-					border: 1px solid #f44336;
-				}
-				.avatar-error {
-					background-color: #f44336 !important;
-					color: #fff !important;
-					margin-bottom: 16px;
-					width: 64px !important;
-					height: 64px !important;
-				}
-				.session-expired-text {
-					margin: 0;
-					color: #f44336;
-					font-weight: 700;
-				}
-
-				.welcome-banner {
-					width: 100%;
-					overflow: hidden;
-					background: linear-gradient(90deg, #e3f2fd 0%, #fce4ec 100%);
-					padding: 0.8rem 0;
-					border-radius: 16px;
-					margin-bottom: 2rem;
-					// box-shadow: 0 3px 18px rgba(0, 0, 0, 0.07);
-					font-size: 1.25rem;
-					font-family: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif;
-					color: #222;
-				}
-				.scrolling-text {
-					display: inline-block;
-					padding-left: 100%;
-					white-space: nowrap;
-					animation: scroll-left 16s linear infinite;
-					font-weight: 600;
-					letter-spacing: 0.6px;
-				}
-				.scrolling-text:focus {
-					animation-play-state: paused;
-					outline: 2px solid #1976d2;
-					border-radius: 4px;
-				}
-				@keyframes scroll-left {
-					0% {
-						transform: translateX(0);
-					}
-					100% {
-						transform: translateX(-100%);
-					}
-				}
-
-				.dashboard-header,
-				.charts-header {
-					background: linear-gradient(90deg, #1976d2 0%, #d81b60 100%);
-					font-size: 1.3rem;
-					color: #fff;
-					border-radius: 10px;
-					padding: 0.5rem 1.6rem;
-					font-weight: 700;
-					display: inline-flex;
-					align-items: center;
-					gap: 10px;
-					// box-shadow: 0 3px 14px rgba(216, 27, 96, 0.3);
-					user-select: none;
-				}
-				.dashboard-header-avatar,
-				.charts-header-avatar {
-					background-color: #fff !important;
-					color: inherit !important;
-					width: 36px !important;
-					height: 36px !important;
-				}
-
-				.dashboard-info-row {
-					display: flex;
-					// flex-wrap: wrap;
-					justify-content: flex-start;
-					gap: 15%;
-					margin-bottom: 2rem;
-					margin-top: -2rem;
-					// background: linear-gradient(90deg, #f5f7fa 0%, #e3f0ff 100%);
-					padding: 1.5rem 2.5rem;
-					border-radius: 18px;
-					// box-shadow: 0 4px 20px rgba(0, 0, 0, 0.08);
-					transition: background 0.3s ease;
-				}
-				.dashboard-info-row:hover {
-					// background: linear-gradient(90deg, #eaf3ff 0%, #fce4ec 100%);
-				}
-
-				.dashboard-info-item {
-					display: flex;
-					align-items: center;
-					gap: 1rem;
-					min-width: 240px;
-					font-size: 1.1rem;
-					background: #fff;
-					padding: 1rem 1.6rem;
-					border-radius: 14px;
-					// box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
-					transition: box-shadow 0.3s ease;
-					cursor: default;
-				}
-				.dashboard-info-item:focus-within,
-				.dashboard-info-item:hover {
-					// box-shadow: 0 6px 20px rgba(25, 118, 210, 0.3);
-				}
-				.info-label {
-					font-weight: 700;
-					color: #1976d2;
-					font-size: 1rem;
-				}
-				.info-value {
-					font-size: 1.15rem;
-					color: #222;
-					font-weight: 600;
-				}
-
-				.charts-section {
-					background: linear-gradient(90deg, #f5f7fa 0%, #e3f0ff 100%);
-					padding: 2.5rem 1.5rem;
-					border-radius: 18px;
-					// box-shadow: 0 4px 20px rgba(0, 0, 0, 0.08);
-					margin-bottom: 3rem;
-					display: flex;
-					flex-direction: column;
-					gap: 2.5rem;
-				}
-
-				/* Row 1 & Row 3 controls style */
-				.charts-controls-row {
-					display: flex;
-					flex-wrap: nowrap;
-					gap: 2rem;
-					justify-content: flex-start;
-					align-items: flex-end;
-					background: #fff;
-					padding: 1.5rem 2rem;
-					border-radius: 14px;
-					// box-shadow: 0 3px 14px rgba(0, 0, 0, 0.04);
-					max-width: 100%;
-					overflow-x: auto;
-				}
-
-				.charts-controls-row.secondary-controls {
-					max-width: 400px; /* smaller row for second controls */
-				}
-
-				.charts-control {
-					flex: 1 1 auto;
-					min-width: 140px;
-					margin-bottom: 0;
-				}
-
-				.charts-control label {
-					display: block;
-					margin-bottom: 0.4rem;
-					font-weight: 700;
-					color: #1976d2;
-				}
-
-				/* Row 2: charts side by side */
-				.charts-visuals-row {
-					display: flex;
-					flex-wrap: nowrap;
-					gap: 2.5rem;
-					justify-content: center;
-					align-items: flex-start;
-				}
-
-				.chart-container {
-					flex: 1 1 auto;
-					min-width: 320px;
-					background: #fff;
-					padding: 1.5rem 2rem;
-					border-radius: 14px;
-					// box-shadow: 0 3px 14px rgba(0, 0, 0, 0.04);
-					transition: box-shadow 0.3s ease;
-				}
-
-				.chart-container:hover {
-					box-shadow: 0 6px 20px rgba(0, 0, 0, 0.3);
-				}
-
-				.chart-title {
-					text-align: center;
-					margin-bottom: 1rem;
-					font-weight: 700;
-					font-size: 1.15rem;
-					color: #1976d2;
-					letter-spacing: 0.5px;
-				}
-
-				/* Row 4: blockwise chart full width */
-				.blockwise-chart-container {
-					background: #fff;
-					border-radius: 14px;
-					padding: 1.5rem 2rem;
-					// box-shadow: 0 3px 14px rgba(0, 0, 0, 0.04);
-					min-width: 320px;
-				}
-
-				/* Responsive adjustments */
-				@media (max-width: 900px) {
-					.charts-controls-row,
-					.charts-controls-row.secondary-controls {
-						flex-wrap: wrap;
-						gap: 1.5rem;
-						justify-content: center;
-					}
-					.charts-control {
-						min-width: 100%;
-					}
-					.charts-visuals-row {
-						flex-wrap: wrap;
-					}
-					.chart-container,
-					.blockwise-chart-container {
-						width: 100% !important;
-						min-width: unset;
-					}
-				}
-
-				.card {
-					background: #fff;
-					border-radius: 16px;
-					padding: 1rem 2rem;
-					// box-shadow: 0 4px 25px rgba(0, 0, 0, 0.06);
-				}
-
-				/* Utility classes */
-				.visually-hidden {
-					position: absolute !important;
-					height: 1px;
-					width: 1px;
-					overflow: hidden;
-					clip: rect(1px, 1px, 1px, 1px);
-					white-space: nowrap;
-				}
-			`}</style>
+					)}
+					{blockChart ? (
+						<div className="chart-box" style={{ height: 420 }}>
+							<Chart type="bar" data={blockChart.data} options={blockChart.options} />
+						</div>
+					) : (
+						<Skeleton height="420px" borderRadius="14px" />
+					)}
+				</Panel>
+			</section>
 		</>
 	);
 }
+
 export default Dashboard;

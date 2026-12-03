@@ -1,6 +1,5 @@
 import React, { useEffect, useState, useRef } from "react";
 import axios from "axios";
-import { Avatar } from "primereact/avatar";
 import { Button } from "primereact/button";
 import { Toast } from "primereact/toast";
 import { Dialog } from "primereact/dialog";
@@ -11,28 +10,47 @@ import { DataTable } from "primereact/datatable";
 import { Column } from "primereact/column";
 import { Chart } from "primereact/chart";
 import { Chart as ChartJS, registerables } from "chart.js";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { FilterMatchMode, FilterOperator } from "primereact/api";
 import { InputText } from "primereact/inputtext";
 import { Skeleton } from "primereact/skeleton";
-import { RadioButton } from "primereact/radiobutton";
-import "../cssfiles/Animation.css";
-import "../cssfiles/PasswordDemo.css";
 import "primeflex/primeflex.css";
-import "primereact/resources/themes/lara-light-indigo/theme.css"; //theme
 import "primereact/resources/primereact.min.css"; //core css
 import "primeicons/primeicons.css"; //icons
-import "../cssfiles/ButtonDemo.css";
+import PageHeader, { EmptyState, Field, Loader, Panel } from "../ui/PageHeader";
+import { REVEAL_ANIMATION } from "../ui/chartTheme";
 import { InputSwitch } from "primereact/inputswitch";
 import { BlockUI } from "primereact/blockui";
-import { Divider } from "primereact/divider";
 import zoomPlugin from "chartjs-plugin-zoom";
 import { SplitButton } from "primereact/splitbutton";
+
+// Flip the sign of a series, leaving gaps (null / empty) untouched
+const negate = (arr) =>
+	Array.isArray(arr)
+		? arr.map((v) => (v === null || v === undefined || v === "" ? v : -v))
+		: arr;
+
+const FEEDER_FILTERS = [
+	["All", "All"],
+	["BH", "Bihar"],
+	["DV", "DVC"],
+	["GR", "Odisha"],
+	["JH", "Jharkhand"],
+	["PG_ER1", "PG ER1"],
+	["PG_ER2", "PG ER2"],
+	["WB", "West Bengal"],
+	["SI", "Sikkim"],
+	["PG_odisha_project", "PG Odisha Project"],
+	["NTPC_ODISHA", "NTPC Odisha"],
+	["NTPC_ER_1", "NTPC ER 1"],
+	["MIS_CALC_TO", "MIS CALC TO"],
+];
 
 function SemVsScada(params) {
 	const items = Array.from({ length: 14 }, (v, i) => i);
 	const toast = useRef();
 	const navigate = useNavigate();
+	const token = new URLSearchParams(useLocation().search).get("token");
 	const dt = useRef(null);
 	const [offset, setoffset] = useState(20);
 	const [date_range, setdate_range] = useState();
@@ -62,6 +80,71 @@ function SemVsScada(params) {
 	const [loading_show, setloading_show] = useState(false);
 	const [selectedrows, setselectedrows] = useState([]);
 	const [maxDate, setMaxDate] = useState(null);
+	const graphRef = useRef(null);
+
+	// Flip the invertable series of the open graph in place, so the plot
+	// updates immediately (with a smooth transition) and keeps its zoom/pan.
+	// chartData1 is the same object the live chart uses, so the Excel export
+	// also gets the inverted values.
+	const toggleInvert = (value) => {
+		setinvert(value);
+		const datasets = chartData1?.datasets || [];
+		let changed = false;
+		datasets.forEach((ds) => {
+			if (!ds.invertable || !Array.isArray(ds.data)) return;
+			ds.data = negate(ds.data);
+			changed = true;
+		});
+		if (changed) graphRef.current?.getChart?.()?.update();
+	};
+	// [Monday, Sunday] of the newest full week that has both SEM and SCADA data in the DB
+	const [latestWeek, setLatestWeek] = useState(null);
+
+	useEffect(() => {
+		let alive = true;
+		axios
+			.post("/dashboard")
+			.then(({ data }) => {
+				const meterRaw = data?.[0]?.meter_date?.[0]?.date;
+				const scadaRaw = data?.[0]?.scada_db_date?.[0]?.Date;
+				if (!alive || !meterRaw || !scadaRaw) return;
+				// Dates come back as midnight GMT; read the calendar day in UTC
+				const meter = moment.utc(meterRaw).startOf("day");
+				const scada = moment.utc(scadaRaw).startOf("day");
+				const last = moment.min(meter, scada);
+				const sunday = last.clone().subtract(last.day(), "days"); // day() 0 = Sunday
+				const monday = sunday.clone().subtract(6, "days");
+				const toLocal = (m, endOfDay) =>
+					endOfDay
+						? new Date(m.year(), m.month(), m.date(), 23, 59, 59, 999)
+						: new Date(m.year(), m.month(), m.date());
+				setLatestWeek([toLocal(monday), toLocal(sunday, true)]);
+			})
+			.catch(() => {});
+		return () => {
+			alive = false;
+		};
+	}, []);
+
+	// Allow picking up to the latest week that actually has data, even if it is newer
+	// than the default "Sunday before last" limit
+	const calendarMax =
+		latestWeek && (!maxDate || latestWeek[1] > maxDate) ? latestWeek[1] : maxDate;
+
+	const selectLatestWeek = () => {
+		if (!latestWeek) return;
+		const start = new Date(latestWeek[0]);
+		const end = new Date(latestWeek[1]);
+		end.setHours(0, 0, 0, 0);
+		setdate_range([start, end]);
+	};
+
+	const isLatestWeekSelected =
+		latestWeek &&
+		date_range &&
+		date_range[1] &&
+		moment(date_range[0]).isSame(latestWeek[0], "day") &&
+		moment(date_range[1]).isSame(latestWeek[1], "day");
 	ChartJS.register(...registerables, zoomPlugin);
 
 	const baseURL = process.env.REACT_APP_API_BASE_URL;
@@ -198,7 +281,7 @@ function SemVsScada(params) {
 							"Data not found anywhere, Please Upload in Meter Data tab"
 						)
 					) {
-						navigate("/Sem_Data");
+						navigate(token ? `/Sem_Data?token=${token}` : "/Sem_Data");
 					}
 				}
 			} catch (err) {
@@ -329,53 +412,46 @@ function SemVsScada(params) {
 	};
 
 	const header = (
-		<>
-			<div style={{ backgroundColor: "#ffffff" }}>
-				<div className="flex flex-wrap gap-1 justify-content-between align-items-center">
-					<div className="field">
-						<span className="p-input-icon-left">
-							{/* <i className="pi pi-search" /> */}
-							<InputText
-								col={20}
-								value={globalFilterValue}
-								onChange={onGlobalFilterChange}
-								placeholder="Search Anything from Report"
-							/>
-						</span>
-					</div>
-
-					<div className="field">
-						<span className="p-input-icon-left">
-							<Button
-								disabled={show_Skeleton}
-								severity="info"
-								label="SEM vs SCADA Report(.csv)"
-								icon="pi pi-file-excel"
-								text
-								onClick={() => exportCSV(false)}
-							/>
-						</span>
-					</div>
-					<div className="field">
-						<SplitButton
-							size="small"
-							rounded
-							label="Download Letters(.zip)"
-							icon="pi pi-download"
-							onClick={() => {
-								window.location.href =
-									`${baseURL}/letters_zip?startDate=` +
-									moment(start_date).format("DD-MM-YYYY") +
-									"&endDate=" +
-									moment(end_date).format("DD-MM-YYYY");
-							}}
-							model={file_buttons}
-							severity="info"
-						/>
-					</div>
-				</div>
+		<div className="table-toolbar">
+			<span className="search-input">
+				<i className="pi pi-search" />
+				<InputText
+					value={globalFilterValue}
+					onChange={onGlobalFilterChange}
+					placeholder="Search anything in the report…"
+				/>
+			</span>
+			<div className="flex flex-wrap gap-2 align-items-center">
+				{selectedrows.length > 0 && (
+					<span className="chart-hint">
+						<i className="pi pi-check-square" /> {selectedrows.length} selected ·
+						click a % value to plot
+					</span>
+				)}
+				<Button
+					disabled={show_Skeleton}
+					size="small"
+					outlined
+					label="Report (.csv)"
+					icon="pi pi-file-excel"
+					onClick={() => exportCSV(false)}
+				/>
+				<SplitButton
+					size="small"
+					label="Download Letters (.zip)"
+					icon="pi pi-download"
+					onClick={() => {
+						window.location.href =
+							`${baseURL}/letters_zip?startDate=` +
+							moment(start_date).format("DD-MM-YYYY") +
+							"&endDate=" +
+							moment(end_date).format("DD-MM-YYYY");
+					}}
+					model={file_buttons}
+					className="btn-split"
+				/>
 			</div>
-		</>
+		</div>
 	);
 
 	const rendergraphfarend = (e) => {
@@ -383,8 +459,8 @@ function SemVsScada(params) {
 			var to_end_scada = "";
 			var to_end_meter = "";
 			if (invert) {
-				to_end_scada = selectedrows[0].Scada_To_End_data.map((a) => a * -1);
-				to_end_meter = selectedrows[0].Meter_To_End_data.map((a) => a * -1);
+				to_end_scada = negate(selectedrows[0].Scada_To_End_data);
+				to_end_meter = negate(selectedrows[0].Meter_To_End_data);
 			} else {
 				to_end_scada = selectedrows[0].Scada_To_End_data;
 				to_end_meter = selectedrows[0].Meter_To_End_data;
@@ -474,6 +550,7 @@ function SemVsScada(params) {
 											selectedrows[0].Key_To_End +
 											")",
 										data: to_end_scada,
+										invertable: true, // flipped live by the "Invert" switch
 										fill: false,
 										borderColor: documentStyle.getPropertyValue("--blue-500"),
 										tension: 0.4,
@@ -488,6 +565,7 @@ function SemVsScada(params) {
 											selectedrows[0].Meter_To_End +
 											")",
 										data: to_end_meter,
+										invertable: true, // flipped live by the "Invert" switch
 										fill: false,
 										borderColor: documentStyle.getPropertyValue("--pink-500"),
 										tension: 0.4,
@@ -541,6 +619,7 @@ function SemVsScada(params) {
 							const options = {
 								stacked: false,
 								maintainAspectRatio: false,
+								animation: REVEAL_ANIMATION,
 								aspectRatio: 0.5,
 								plugins: {
 									zoom: zoomOptions,
@@ -715,6 +794,7 @@ function SemVsScada(params) {
 							const options = {
 								stacked: false,
 								maintainAspectRatio: false,
+								animation: REVEAL_ANIMATION,
 								aspectRatio: 0.5,
 								plugins: {
 									zoom: zoomOptions,
@@ -881,6 +961,7 @@ function SemVsScada(params) {
 							const options = {
 								stacked: false,
 								maintainAspectRatio: false,
+								animation: REVEAL_ANIMATION,
 								aspectRatio: 0.5,
 								plugins: {
 									zoom: zoomOptions,
@@ -956,8 +1037,8 @@ function SemVsScada(params) {
 			var to_end_meter = "";
 
 			if (invert) {
-				to_end_scada = selectedrows[0].Scada_To_End_data.map((a) => a * -1);
-				to_end_meter = selectedrows[0].Meter_To_End_data.map((a) => a * -1);
+				to_end_scada = negate(selectedrows[0].Scada_To_End_data);
+				to_end_meter = negate(selectedrows[0].Meter_To_End_data);
 			} else {
 				to_end_scada = selectedrows[0].Scada_To_End_data;
 				to_end_meter = selectedrows[0].Meter_To_End_data;
@@ -1050,6 +1131,7 @@ function SemVsScada(params) {
 											selectedrows[0].Key_To_End +
 											")",
 										data: to_end_scada,
+										invertable: true, // flipped live by the "Invert" switch
 										fill: false,
 										borderColor: documentStyle.getPropertyValue("--blue-500"),
 										tension: 0.4,
@@ -1064,6 +1146,7 @@ function SemVsScada(params) {
 											selectedrows[0].Meter_To_End +
 											")",
 										data: to_end_meter,
+										invertable: true, // flipped live by the "Invert" switch
 										fill: false,
 										borderColor: documentStyle.getPropertyValue("--pink-500"),
 										tension: 0.4,
@@ -1117,6 +1200,7 @@ function SemVsScada(params) {
 							const options = {
 								stacked: false,
 								maintainAspectRatio: false,
+								animation: REVEAL_ANIMATION,
 								aspectRatio: 0.5,
 								plugins: {
 									zoom: zoomOptions,
@@ -1245,7 +1329,8 @@ function SemVsScada(params) {
 											" To End (" +
 											g.Key_To_End +
 											")",
-										data: g.Scada_To_End_data,
+										data: invert ? negate(g.Scada_To_End_data) : g.Scada_To_End_data,
+										invertable: true, // flipped live by the "Invert" switch
 										fill: false,
 										borderColor: documentStyle.getPropertyValue("--blue-500"),
 										tension: 0.4,
@@ -1259,7 +1344,8 @@ function SemVsScada(params) {
 											" To End (" +
 											g.Meter_To_End +
 											")",
-										data: g.Meter_To_End_data,
+										data: invert ? negate(g.Meter_To_End_data) : g.Meter_To_End_data,
+										invertable: true, // flipped live by the "Invert" switch
 										fill: false,
 										borderColor: documentStyle.getPropertyValue("--pink-500"),
 										tension: 0.4,
@@ -1274,6 +1360,7 @@ function SemVsScada(params) {
 							const options = {
 								stacked: false,
 								maintainAspectRatio: false,
+								animation: REVEAL_ANIMATION,
 								aspectRatio: 0.5,
 								plugins: {
 									zoom: zoomOptions,
@@ -1397,7 +1484,8 @@ function SemVsScada(params) {
 											" To End (" +
 											e.Key_To_End +
 											")",
-										data: e.Scada_To_End_data,
+										data: invert ? negate(e.Scada_To_End_data) : e.Scada_To_End_data,
+										invertable: true, // flipped live by the "Invert" switch
 										fill: false,
 										borderColor: documentStyle.getPropertyValue("--blue-500"),
 										tension: 0.4,
@@ -1411,7 +1499,8 @@ function SemVsScada(params) {
 											" To End (" +
 											e.Meter_To_End +
 											")",
-										data: e.Meter_To_End_data,
+										data: invert ? negate(e.Meter_To_End_data) : e.Meter_To_End_data,
+										invertable: true, // flipped live by the "Invert" switch
 										fill: false,
 										borderColor: documentStyle.getPropertyValue("--pink-500"),
 										tension: 0.4,
@@ -1422,6 +1511,7 @@ function SemVsScada(params) {
 							const options = {
 								stacked: false,
 								maintainAspectRatio: false,
+								animation: REVEAL_ANIMATION,
 								aspectRatio: 0.5,
 								plugins: {
 									zoom: zoomOptions,
@@ -1492,12 +1582,6 @@ function SemVsScada(params) {
 	};
 
 	const rendergraphScada = (e) => {
-		var far_end_scada = "";
-		if (invert) {
-			far_end_scada = e.Scada_Far_End_data.map((a) => a * -1);
-		} else {
-			far_end_scada = e.Scada_Far_End_data;
-		}
 
 		var rev_far_name = e.Feeder_Name.split("_");
 
@@ -1572,7 +1656,8 @@ function SemVsScada(params) {
 										" To End (" +
 										e.Key_To_End +
 										")",
-									data: e.Scada_To_End_data,
+									data: invert ? negate(e.Scada_To_End_data) : e.Scada_To_End_data,
+									invertable: true, // flipped live by the "Invert" switch
 									fill: false,
 									borderColor: documentStyle.getPropertyValue("--blue-500"),
 									tension: 0.4,
@@ -1586,7 +1671,7 @@ function SemVsScada(params) {
 										" Far End (" +
 										e.Key_Far_End +
 										")",
-									data: far_end_scada,
+									data: e.Scada_Far_End_data,
 									fill: false,
 									borderColor: documentStyle.getPropertyValue("--pink-500"),
 									tension: 0.4,
@@ -1597,6 +1682,7 @@ function SemVsScada(params) {
 						const options = {
 							stacked: false,
 							maintainAspectRatio: false,
+							animation: REVEAL_ANIMATION,
 							aspectRatio: 0.5,
 							plugins: {
 								zoom: zoomOptions,
@@ -1666,12 +1752,6 @@ function SemVsScada(params) {
 	};
 
 	const rendergraphSem = (e) => {
-		var far_end_sem = "";
-		if (invert) {
-			far_end_sem = e.Meter_Far_End_data.map((a) => a * -1);
-		} else {
-			far_end_sem = e.Meter_Far_End_data;
-		}
 
 		var rev_far_name = e.Feeder_Name.split("_");
 
@@ -1746,7 +1826,8 @@ function SemVsScada(params) {
 										" To End (" +
 										e.Meter_To_End +
 										")",
-									data: e.Meter_To_End_data,
+									data: invert ? negate(e.Meter_To_End_data) : e.Meter_To_End_data,
+									invertable: true, // flipped live by the "Invert" switch
 									fill: false,
 									borderColor: documentStyle.getPropertyValue("--blue-500"),
 									tension: 0.4,
@@ -1760,7 +1841,7 @@ function SemVsScada(params) {
 										" Far End (" +
 										e.Meter_Far_End +
 										")",
-									data: far_end_sem,
+									data: e.Meter_Far_End_data,
 									fill: false,
 									borderColor: documentStyle.getPropertyValue("--pink-500"),
 									tension: 0.4,
@@ -1771,6 +1852,7 @@ function SemVsScada(params) {
 						const options = {
 							stacked: false,
 							maintainAspectRatio: false,
+							animation: REVEAL_ANIMATION,
 							aspectRatio: 0.5,
 							plugins: {
 								zoom: zoomOptions,
@@ -1901,11 +1983,7 @@ function SemVsScada(params) {
 
 	return (
 		<>
-			<div hidden={!loading_show}>
-				<div className="loader">
-					<div className="spinner"></div>
-				</div>
-			</div>
+			<Loader show={loading_show} label="Generating SEM vs SCADA report…" />
 
 			<BlockUI blocked={blocked} fullScreen />
 			<div className="card flex justify-content-center">
@@ -1917,28 +1995,26 @@ function SemVsScada(params) {
 					style={{ width: "80vw" }}
 					onHide={() => setrowgraph(false)}
 				>
-					<div align="left" style={{ fontWeight: "bold" }}>
-						Invert To End Graph
-						<InputSwitch
-							tooltip="Click to Invert"
-							checked={invert}
-							onChange={(e) => setinvert(e.value)}
-						/>
-					</div>
-					<div align="right">
+					<div className="table-toolbar" style={{ marginBottom: 16 }}>
+						<label className="flex align-items-center gap-2" style={{ fontWeight: 700 }}>
+							<InputSwitch
+								tooltip="Click to invert the To-End series"
+								checked={invert}
+								onChange={(e) => toggleInvert(e.value)}
+							/>
+							Invert To-End graph
+						</label>
 						<Button
 							icon="pi pi-file-excel"
 							severity="success"
-							raised
-							rounded
+							outlined
+							label="Export to Excel"
 							onClick={handleExport}
-						>
-							Export to Excel
-						</Button>
+						/>
 					</div>
 
-					<div className="card">
-						<Chart type="line" data={chartData1} options={chartOptions1} />
+					<div className="chart-box" style={{ height: "60vh" }}>
+						<Chart ref={graphRef} type="line" data={chartData1} options={chartOptions1} />
 					</div>
 
 					<div hidden={far_end_graph}>
@@ -2127,41 +2203,53 @@ function SemVsScada(params) {
 				<Toast ref={toast} />
 			</div>
 
-			<Divider align="left">
-				<span
-					className="p-tag"
-					style={{ backgroundColor: "#000000", fontSize: "large" }}
-				>
-					<Avatar
-						icon="pi pi-file-word"
-						style={{ backgroundColor: "#000000", color: "#ffffff" }}
-						shape="square"
-					/>
-					SEM vs SCADA Tab
-				</span>
-			</Divider>
-			<div className="flex flex-wrap gap-1 justify-content-between align-items-center">
-				<div className="field"> </div>
-				<div className="field">
-					<span className="p-float-label">
-						Date Range:
+			<PageHeader
+				tone="violet"
+				icon="pi pi-chart-line"
+				title="SEM vs SCADA"
+				subtitle="Compare meter and SCADA values for every tie-line, spot deviations and download letters & reports."
+				homeTo={token ? `/?token=${token}` : "/"}
+			/>
+
+			<Panel title="Generate report" icon="pi pi-cog">
+				<div className="filter-bar">
+					<Field label="Date range (up to last Sunday)" icon="pi pi-calendar" htmlFor="svs-range">
 						<Calendar
-							placeholder="Select Date Range"
+							inputId="svs-range"
+							placeholder="Select date range"
 							dateFormat="dd/mm/yy"
 							value={date_range}
 							onChange={(e) => setdate_range(e.value)}
 							showIcon
 							selectionMode="range"
 							readOnlyInput
-							maxDate={maxDate}
+							hideOnRangeSelection
+							maxDate={calendarMax}
 						/>
-					</span>
-				</div>
+					</Field>
 
-				<div className="field">
-					<span className="p-float-label">
-						Offset Value:
+					<Field label="Quick select" icon="pi pi-bolt">
+						<Button
+							className={`latest-week-btn ${isLatestWeekSelected ? "is-active" : ""}`}
+							outlined={!isLatestWeekSelected}
+							icon={isLatestWeekSelected ? "pi pi-check" : "pi pi-calendar-clock"}
+							label={
+								latestWeek
+									? `Latest week · ${moment(latestWeek[0]).format("DD MMM")} – ${moment(
+											latestWeek[1]
+									  ).format("DD MMM YYYY")}`
+									: "Latest week · checking…"
+							}
+							disabled={!latestWeek}
+							tooltip="Newest Monday–Sunday week with both SEM and SCADA data in the database"
+							tooltipOptions={{ position: "top" }}
+							onClick={selectLatestWeek}
+						/>
+					</Field>
+
+					<Field label="Offset value" icon="pi pi-sliders-h" htmlFor="svs-offset">
 						<InputNumber
+							inputId="svs-offset"
 							size={5}
 							max={1440}
 							step={1}
@@ -2170,211 +2258,69 @@ function SemVsScada(params) {
 							suffix=" MW"
 							showButtons
 							buttonLayout="horizontal"
-							decrementButtonClassName="p-button-danger"
-							incrementButtonClassName="p-button-success"
+							decrementButtonClassName="p-button-secondary p-button-outlined"
+							incrementButtonClassName="p-button-secondary p-button-outlined"
 							incrementButtonIcon="pi pi-plus"
 							decrementButtonIcon="pi pi-minus"
 						/>
-					</span>
-				</div>
+					</Field>
 
-				<div className="field">
-					<span className="p-float-label" style={{ marginTop: "10%" }}>
+					<div className="filter-actions">
 						<Button
-							raised
-							rounded
+							className="btn-gradient"
+							icon="pi pi-play"
 							label="Generate Report"
-							className="p-button-success"
-							style={{
-								width: "auto",
-								float: "center",
-							}}
 							onClick={() => {
 								getSEMvsSCADAreport();
 								setBlocked(true);
 								setloading_show(true);
 							}}
-						></Button>
-					</span>
+						/>
+					</div>
 				</div>
-				<div className="field"> </div>
-			</div>
+			</Panel>
+
+			{show_table && !show_Skeleton && (
+				<Panel>
+					<EmptyState
+						icon="pi pi-chart-line"
+						title="No report generated yet"
+						text="Pick a date range and offset, then click “Generate Report” to compare SEM and SCADA data for all tie-lines."
+					/>
+				</Panel>
+			)}
 
 			<div hidden={show_table}>
-				<Divider align="center">
-					<span
-						className="p-tag"
-						style={{ backgroundColor: "#dc2626", fontSize: "large" }}
-					>
-						Selections
-					</span>
-				</Divider>
-
-				<div className="flex flex-wrap gap-1 justify-content-between align-items-center">
-					<div className="field"></div>
-					<div className="field">
-						<RadioButton
-							inputId="FeederFrom1"
-							name="pizza"
-							value="All"
-							onChange={(e) => setFeederFrom(e.value)}
-							checked={FeederFrom === "All"}
-						/>
-						<label htmlFor="FeederFrom1" className="ml-2">
-							All
-						</label>
+				<Panel title="Filter by constituent" icon="pi pi-filter">
+					<div className="chip-group" role="radiogroup">
+						{FEEDER_FILTERS.map(([value, label]) => (
+							<button
+								type="button"
+								key={value}
+								role="radio"
+								aria-checked={FeederFrom === value}
+								className={`chip-toggle ${FeederFrom === value ? "active" : ""}`}
+								onClick={() => setFeederFrom(value)}
+							>
+								{label}
+								{svs_report_copy && (
+									<span style={{ opacity: 0.7, marginLeft: 6 }}>
+										{value === "All"
+											? svs_report_copy.length
+											: svs_report_copy.filter(
+													(item) =>
+														item["Feeder_From"] === value ||
+														item["To_Feeder"] === value
+											  ).length}
+									</span>
+								)}
+							</button>
+						))}
 					</div>
-					<div className="field">
-						<RadioButton
-							inputId="FeederFrom2"
-							name="pizza"
-							value="BH"
-							onChange={(e) => setFeederFrom(e.value)}
-							checked={FeederFrom === "BH"}
-						/>
-						<label htmlFor="FeederFrom2" className="ml-2">
-							Bihar
-						</label>
-					</div>
-					<div className="field">
-						<RadioButton
-							inputId="FeederFrom3"
-							name="pizza"
-							value="DV"
-							onChange={(e) => setFeederFrom(e.value)}
-							checked={FeederFrom === "DV"}
-						/>
-						<label htmlFor="FeederFrom3" className="ml-2">
-							DVC
-						</label>
-					</div>
-					<div className="field">
-						<RadioButton
-							inputId="FeederFrom4"
-							name="pizza"
-							value="GR"
-							onChange={(e) => setFeederFrom(e.value)}
-							checked={FeederFrom === "GR"}
-						/>
-						<label htmlFor="FeederFrom4" className="ml-2">
-							Odisha
-						</label>
-					</div>
-
-					<div className="field">
-						<RadioButton
-							inputId="FeederFrom5"
-							name="pizza"
-							value="JH"
-							onChange={(e) => setFeederFrom(e.value)}
-							checked={FeederFrom === "JH"}
-						/>
-						<label htmlFor="FeederFrom5" className="ml-2">
-							Jharkhand
-						</label>
-					</div>
-					<div className="field">
-						<RadioButton
-							inputId="FeederFrom6"
-							name="pizza"
-							value="PG_ER1"
-							onChange={(e) => setFeederFrom(e.value)}
-							checked={FeederFrom === "PG_ER1"}
-						/>
-						<label htmlFor="FeederFrom6" className="ml-2">
-							PG ER1
-						</label>
-					</div>
-					<div className="field">
-						<RadioButton
-							inputId="FeederFrom7"
-							name="pizza"
-							value="PG_ER2"
-							onChange={(e) => setFeederFrom(e.value)}
-							checked={FeederFrom === "PG_ER2"}
-						/>
-						<label htmlFor="FeederFrom7" className="ml-2">
-							PG ER2
-						</label>
-					</div>
-					<div className="field">
-						<RadioButton
-							inputId="FeederFrom8"
-							name="pizza"
-							value="WB"
-							onChange={(e) => setFeederFrom(e.value)}
-							checked={FeederFrom === "WB"}
-						/>
-						<label htmlFor="FeederFrom8" className="ml-2">
-							West Bengal
-						</label>
-					</div>
-
-					<div className="field">
-						<RadioButton
-							inputId="FeederFrom9"
-							name="pizza"
-							value="SI"
-							onChange={(e) => setFeederFrom(e.value)}
-							checked={FeederFrom === "SI"}
-						/>
-						<label htmlFor="FeederFrom9" className="ml-2">
-							Sikkim
-						</label>
-					</div>
-					<div className="field">
-						<RadioButton
-							inputId="FeederFrom10"
-							name="pizza"
-							value="PG_odisha_project"
-							onChange={(e) => setFeederFrom(e.value)}
-							checked={FeederFrom === "PG_odisha_project"}
-						/>
-						<label htmlFor="FeederFrom10" className="ml-2">
-							PG Odisha Project
-						</label>
-					</div>
-					<div className="field">
-						<RadioButton
-							inputId="FeederFrom11"
-							name="pizza"
-							value="NTPC_ODISHA"
-							onChange={(e) => setFeederFrom(e.value)}
-							checked={FeederFrom === "NTPC_ODISHA"}
-						/>
-						<label htmlFor="FeederFrom11" className="ml-2">
-							NTPC ODISHA
-						</label>
-					</div>
-					<div className="field">
-						<RadioButton
-							inputId="FeederFrom12"
-							name="pizza"
-							value="NTPC_ER_1"
-							onChange={(e) => setFeederFrom(e.value)}
-							checked={FeederFrom === "NTPC_ER_1"}
-						/>
-						<label htmlFor="FeederFrom12" className="ml-2">
-							NTPC ER 1
-						</label>
-					</div>
-					<div className="field">
-						<RadioButton
-							inputId="FeederFrom13"
-							name="pizza"
-							value="MIS_CALC_TO"
-							onChange={(e) => setFeederFrom(e.value)}
-							checked={FeederFrom === "MIS_CALC_TO"}
-						/>
-						<label htmlFor="FeederFrom13" className="ml-2">
-							MIS CALC TO
-						</label>
-					</div>
-					<div className="field"></div>
-				</div>
+				</Panel>
 			</div>
 
-			<div className="card" hidden={!show_Skeleton}>
+			<Panel hidden={!show_Skeleton} title="Report" icon="pi pi-table">
 				<DataTable
 					header={header}
 					value={items}
@@ -2488,14 +2434,21 @@ function SemVsScada(params) {
 						headerClassName="p-head"
 					></Column>
 				</DataTable>
-			</div>
-			<div
-				className="card"
+			</Panel>
+			<Panel
 				hidden={show_table}
-				style={{
-					width: "auto",
-					whitespace: "nowrap",
-				}}
+				title="Tie-line report"
+				icon="pi pi-table"
+				extra={
+					<div className="legend-strip" style={{ marginTop: 0 }}>
+						<span>
+							<i style={{ background: "color-mix(in srgb, var(--tone-rose) 30%, transparent)" }} /> Error data
+						</span>
+						<span>
+							<i style={{ background: "color-mix(in srgb, var(--tone-amber) 35%, transparent)" }} /> Missing key
+						</span>
+					</div>
+				}
 			>
 				<DataTable
 					scrollHeight="830px"
@@ -2518,8 +2471,7 @@ function SemVsScada(params) {
 					paginatorTemplate="RowsPerPageDropdown FirstPageLink PrevPageLink CurrentPageReport NextPageLink LastPageLink"
 					currentPageReportTemplate="Showing {first} to {last} of Total: {totalRecords} Tie-Lines"
 					scrollable
-					className="mt-4"
-					removableSort
+						removableSort
 					value={svs_report}
 					showGridlines
 					reorderableColumns
@@ -2697,7 +2649,7 @@ function SemVsScada(params) {
 						headerClassName="p-head"
 					></Column>
 				</DataTable>
-			</div>
+			</Panel>
 		</>
 	);
 }

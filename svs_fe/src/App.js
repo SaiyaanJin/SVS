@@ -1,128 +1,129 @@
-// import logo from "./logo.svg";
-import { Avatar } from "primereact/avatar";
-import { useState } from "react";
-import React from "react";
-import { BrowserRouter as Router, Route, Link, Routes } from "react-router-dom";
-import "./App.css";
+import React, { useEffect, useState } from "react";
+import {
+	BrowserRouter as Router,
+	Route,
+	Routes,
+	useLocation,
+	useNavigate,
+} from "react-router-dom";
+import { PrimeReactProvider } from "primereact/api";
+import axios from "axios";
+
+import "primereact/resources/primereact.min.css";
+import "primeflex/primeflex.css";
 import "primeicons/primeicons.css";
-import Sem_Data from "./Components/Sem_Data";
-import Scada_Data from "./Components/Scada_Data";
+import "./App.css";
+
+import SemData from "./Components/Sem_Data";
+import ScadaData from "./Components/Scada_Data";
 import Dashboard from "./Components/Dashboard";
 import SemVsScada from "./Components/SemVsScada";
 import Mapping from "./Components/Mapping";
 
-import axios from "axios";
+import { ThemeProvider } from "./ui/ThemeContext";
+import AppHeader from "./ui/AppHeader";
+import CommandPalette from "./ui/CommandPalette";
+import AppFooter, { ScrollTop } from "./ui/AppFooter";
+import { Loader } from "./ui/PageHeader";
+import { useSsoSession } from "./ui/auth";
+// Must come after every component import so it overrides their CSS
+import "./ui/modern.css";
 
 axios.defaults.baseURL = process.env.REACT_APP_API_BASE_URL;
 
-function App() {
-	const [Dash, setDash] = useState(true);
-	const [SemShow, setSemShow] = useState(true);
-	const [ScadaShow, setScadaShow] = useState(true);
-	const [ReportShow, setReportShow] = useState(true);
-	const [MappingShow, setMappingShow] = useState(true);
-	const [Token, setToken] = useState("");
+function AppShell() {
+	const location = useLocation();
+	const navigate = useNavigate();
+	const { status, token, user } = useSsoSession(location.search);
+	const [paletteOpen, setPaletteOpen] = useState(false);
+
+	const urlToken = new URLSearchParams(location.search).get("token");
+	// Pages read the token from the URL, so put it back whenever a link drops it
+	const ready = status === "ok" && !!token && urlToken === token;
+
+	useEffect(() => {
+		if (!token || urlToken === token) return;
+		const params = new URLSearchParams(location.search);
+		params.set("token", token);
+		navigate(
+			{ pathname: location.pathname, search: `?${params.toString()}`, hash: location.hash },
+			{ replace: true }
+		);
+	}, [token, urlToken, location.pathname, location.search, location.hash, navigate]);
+
+	// Global shortcut: Ctrl/⌘ + K opens the command palette
+	useEffect(() => {
+		const onKey = (e) => {
+			if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+				e.preventDefault();
+				setPaletteOpen((o) => !o);
+			}
+		};
+		window.addEventListener("keydown", onKey);
+		return () => window.removeEventListener("keydown", onKey);
+	}, []);
+
+	useEffect(() => {
+		window.scrollTo({ top: 0 });
+	}, [location.pathname]);
 
 	return (
-		<div className="routes">
-			<div
-				className="shadow-class"
-				style={{ marginTop: ".2%", marginBottom: "2%" }}
-			>
-				<img src="GI-Nav1.jpg" alt="posoco" style={{ width: "100%" }} />
-			</div>
+		<div className="app-root">
+			<AppHeader
+				authed={ready}
+				token={token}
+				user={user}
+				onOpenPalette={() => setPaletteOpen(true)}
+			/>
 
-			<Router>
-				<div
-					className="list"
-					style={{ fontSize: "x-small", marginTop: "1%", marginBottom: "-1%" }}
-				>
-					<ul
-						hidden={Dash && SemShow && ScadaShow && ReportShow && MappingShow}
-					>
-						<Link to={"/?token=" + Token}>
-							<Avatar
-								icon="pi pi-home"
-								style={{ backgroundColor: "#008668", color: "#ffffff" }}
-								shape="circle"
+			<main className="app-main">
+				{ready ? (
+					<div className="route-view" key={location.pathname}>
+						<Routes location={location}>
+							<Route
+								path="/"
+								element={
+									<Dashboard user={user} onOpenPalette={() => setPaletteOpen(true)} />
+								}
 							/>
-							Dashboard
-						</Link>
+							<Route path="Sem_Data" element={<SemData />} />
+							<Route path="Scada_Data" element={<ScadaData />} />
+							<Route path="SemVsScada" element={<SemVsScada />} />
+							<Route
+								path="Mapping"
+								element={<Mapping var6={noop} var2={noop} />}
+							/>
+						</Routes>
+					</div>
+				) : (
+					<Loader show label="Verifying your session…" />
+				)}
+			</main>
 
-						<Link to={"Scada_Data?token=" + Token}>
-							<Avatar
-								icon="pi pi-bolt"
-								style={{ backgroundColor: "#dc2626", color: "#ffffff" }}
-								shape="circle"
-							/>
-							SCADA Data
-						</Link>
-
-						<Link to={"Sem_Data?token=" + Token}>
-							<Avatar
-								icon="pi pi-calculator"
-								style={{ backgroundColor: "#065fc8", color: "#ffffff" }}
-								shape="circle"
-							/>
-							Meter Data
-						</Link>
-						<Link to={"SemVsScada?token=" + Token}>
-							<Avatar
-								icon="pi pi-file-word"
-								style={{ backgroundColor: "#000000", color: "#ffffff" }}
-								shape="circle"
-							/>
-							SEM vs SCADA
-						</Link>
-
-						<Link to={"Mapping?token=" + Token}>
-							<Avatar
-								icon="pi pi-table"
-								style={{ backgroundColor: "#c77046", color: "#ffffff" }}
-								shape="circle"
-							/>
-							Mapping Table
-						</Link>
-						<Link to={"https://sso.erldc.in:3000"}>
-							<Avatar
-								icon="pi pi-sign-out"
-								style={{ backgroundColor: "#ff3e1f", color: "#ffffff" }}
-								shape="circle"
-							/>
-							Logout
-						</Link>
-					</ul>
-					{/* </ul> */}
-				</div>
-				<Routes>
-					<Route
-						exact
-						path="/"
-						element={<Dashboard var1={setDash} var2={setToken} />}
-					/>
-					<Route
-						exact
-						path="Sem_Data"
-						element={<Sem_Data var3={setSemShow} />}
-					/>
-					<Route
-						exact
-						path="Scada_Data"
-						element={<Scada_Data var4={setScadaShow} />}
-					/>
-					<Route
-						exact
-						path="SemVsScada"
-						element={<SemVsScada var5={setReportShow} />}
-					/>
-					<Route
-						exact
-						path="Mapping"
-						element={<Mapping var6={setMappingShow} />}
-					/>
-				</Routes>
-			</Router>
+			<AppFooter />
+			<ScrollTop />
+			<CommandPalette
+				open={paletteOpen}
+				onClose={() => setPaletteOpen(false)}
+				token={token}
+				authed={ready}
+			/>
 		</div>
 	);
 }
+
+const noop = () => {};
+
+function App() {
+	return (
+		<PrimeReactProvider value={{ ripple: false }}>
+			<ThemeProvider>
+				<Router>
+					<AppShell />
+				</Router>
+			</ThemeProvider>
+		</PrimeReactProvider>
+	);
+}
+
 export default App;

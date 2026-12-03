@@ -1,49 +1,36 @@
-import React, { useEffect, useState, useRef } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import axios from "axios";
-import { Avatar } from "primereact/avatar";
-import { Container, Row, Col } from "react-grid-system";
-import { Fieldset } from "primereact/fieldset";
-import { Divider } from "primereact/divider";
-import { Dropdown } from "primereact/dropdown";
-import { InputTextarea } from "primereact/inputtextarea";
-import { Checkbox } from "primereact/checkbox";
-import { Button } from "primereact/button";
-import { Toast } from "primereact/toast";
-import {jwtDecode} from "jwt-decode";
-import { useLocation } from "react-router-dom";
-import { Dialog } from "primereact/dialog";
 import moment from "moment";
-import { FileUpload } from "primereact/fileupload";
-import { Panel } from "primereact/panel";
+import { useLocation } from "react-router-dom";
+import { Button } from "primereact/button";
 import { Calendar } from "primereact/calendar";
-import "../cssfiles/PasswordDemo.css";
-import "primeflex/primeflex.css";
-import { ProgressSpinner } from "primereact/progressspinner";
-import "primereact/resources/primereact.min.css"; //core css
-import "primeicons/primeicons.css"; //icons
-import "../cssfiles/ButtonDemo.css";
 import { MultiSelect } from "primereact/multiselect";
-import { InputSwitch } from "primereact/inputswitch";
 import { InputNumber } from "primereact/inputnumber";
-import { Inplace, InplaceDisplay, InplaceContent } from "primereact/inplace";
-import { DataTable } from "primereact/datatable";
-import { Column } from "primereact/column";
-import SCADAgraph from "../graphs/SCADAgraph";
-import { Card } from "primereact/card";
 import { Chart } from "primereact/chart";
-import "../cssfiles/Animation.css";
 import { BlockUI } from "primereact/blockui";
 import zoomPlugin from "chartjs-plugin-zoom";
 import { Chart as ChartJS, registerables } from "chart.js";
+import "primereact/resources/primereact.min.css";
+import "primeflex/primeflex.css";
+import "primeicons/primeicons.css";
+
+import PageHeader, { EmptyState, Field, Loader, Panel } from "../ui/PageHeader";
+import { lineChartOptions, seriesStyle } from "../ui/chartTheme";
+import { withToken } from "../ui/nav";
+
+ChartJS.register(...registerables, zoomPlugin);
+
+// Render only the visible rows of the long station list
+const VIRTUAL_SCROLL = { itemSize: 40 };
 
 function Scada_Data(params) {
+	const token = new URLSearchParams(useLocation().search).get("token");
 	const [start_date, setStart_Date] = useState();
 	const [end_date, setEnd_Date] = useState();
 	const [upload_visible, setupload_visible] = useState(false);
 	const [scada_states, setscada_states] = useState();
 	const [Selected_scada_states, setSelected_scada_states] = useState();
 	const [date_range, setdate_range] = useState();
-	const [scada_data, setscada_data] = useState();
 	const [minutes, setminutes] = useState(15);
 	const [graphenable, setgraphenable] = useState(true);
 	const [chartData, setChartData] = useState({});
@@ -51,24 +38,11 @@ function Scada_Data(params) {
 	const [blocked, setBlocked] = useState(false);
 	const [loading_show, setloading_show] = useState(false);
 
-	ChartJS.register(...registerables, zoomPlugin);
-
-	const zoomOptions = {
-		zoom: {
-			wheel: {
-				enabled: true,
-			},
-			pinch: {
-				enabled: true,
-			},
-			mode: "xy",
-		},
-		pan: {
-			enabled: true,
-			mode: "xy",
-		},
-	};
-	// </block>
+	// Sorted once per fetch; the list can hold ~800 stations
+	const scadaOptions = useMemo(
+		() => (scada_states ? [...scada_states].sort((a, b) => a.localeCompare(b)) : []),
+		[scada_states]
+	);
 
 	useEffect(() => {
 		if (date_range && date_range[1]) {
@@ -96,6 +70,11 @@ function Scada_Data(params) {
 		}
 	}, [date_range]);
 
+	const stopLoading = () => {
+		setloading_show(false);
+		setBlocked(false);
+	};
+
 	const uploaddata = () => {
 		if (start_date && end_date) {
 			axios
@@ -114,21 +93,18 @@ function Scada_Data(params) {
 								" to " +
 								moment(end_date).format("DD-MM-YYYY")
 						);
-						setloading_show(false);
-						setBlocked(false);
 					} else {
 						alert("File Insert Problem for: " + response.data);
-						setloading_show(false);
-						setBlocked(false);
 					}
+					stopLoading();
 				})
-				.catch((error) => {});
+				.catch((error) => stopLoading());
 		} else {
 			alert("Select Valid Date");
-			setloading_show(false);
-			setBlocked(false);
+			stopLoading();
 		}
 	};
+
 	const getSCADAdata = () => {
 		if (start_date && end_date && Selected_scada_states) {
 			axios
@@ -144,238 +120,160 @@ function Scada_Data(params) {
 					{}
 				)
 				.then((response) => {
-					setscada_data(response.data);
-					// console.log(response.data);
 					if (response.data.length > 1) {
-						var temp_labels = [];
-
-						for (var z = 1; z < response.data.length; z++) {
-							let temp_labels1 = {
+						const datasets = [];
+						for (let z = 1; z < response.data.length; z++) {
+							datasets.push({
 								label:
-									"SCADA Data of " +
+									"SCADA " +
 									response.data[z]["Code"] +
 									": " +
 									response.data[z]["Name"],
 								data: response.data[z]["Data"],
-								fill: false,
-								// borderColor: documentStyle.getPropertyValue("--pink-500"),
-								tension: 0.4,
 								yAxisID: "y",
-							};
-
-							// console.log(temp_labels1);
-							temp_labels.push(temp_labels1);
+								...seriesStyle(z - 1),
+							});
 						}
-						// console.log(temp_labels);
-						const documentStyle = getComputedStyle(document.documentElement);
-						const textColor = documentStyle.getPropertyValue("--text-color");
-						const textColorSecondary = documentStyle.getPropertyValue(
-							"--text-color-secondary"
+						setChartData({ labels: response.data[0], datasets });
+						setChartOptions(
+							lineChartOptions({ xTitle: "Date / Time", yTitle: "SCADA value (MW)" })
 						);
-						const surfaceBorder =
-							documentStyle.getPropertyValue("--surface-border");
-						const data = {
-							labels: response.data[0],
-							datasets: temp_labels,
-						};
-						const options = {
-							stacked: false,
-							maintainAspectRatio: false,
-							aspectRatio: 0.6,
-							plugins: {
-								zoom: zoomOptions,
-								legend: {
-									labels: {
-										color: textColor,
-									},
-								},
-							},
-							scales: {
-								x: {
-									ticks: {
-										color: textColorSecondary,
-									},
-									grid: {
-										color: surfaceBorder,
-									},
-								},
-								y: {
-									type: "linear",
-									display: true,
-									position: "left",
-									ticks: {
-										color: textColorSecondary,
-									},
-									grid: {
-										color: surfaceBorder,
-									},
-								},
-							},
-						};
-
-						setChartData(data);
-						setChartOptions(options);
 					}
-					setloading_show(false);
-					setBlocked(false);
+					stopLoading();
 				})
-				.catch((error) => {});
+				.catch((error) => stopLoading());
 
 			setgraphenable(false);
+		} else {
+			alert("Please select a date range and at least one station");
+			stopLoading();
 		}
 	};
 
-	// const getSCADAgraph = () => {
-	// 	if (scada_data) {
-	// 	}
-	// };
-
 	return (
 		<>
-			<div hidden={!loading_show}>
-				<div className="loader">
-					<div className="spinner"></div>
-				</div>
-			</div>
-
+			<Loader show={loading_show} label="Fetching SCADA data…" />
 			<BlockUI blocked={blocked} fullScreen />
 
-			{/* <img src="GI-Logo.png"></img> */}
-			{/* <div className="card">
-				<ProgressSpinner
-					style={{
-						width: "100px",
-						height: "100px",
-						alignItems: "center",
-						backgroundImage: "GI-Logo.png",
-					}}
-					strokeWidth="5"
-					// fill="GI-Logo.png"
-					animationDuration="1s"
-				/>
-			</div>
-			<img src="GI-Logo.png"></img> */}
-			<Divider align="left">
-				<span
-					className="p-tag"
-					style={{ backgroundColor: "#dc2626", fontSize: "large" }}
-				>
-					<Avatar
+			<PageHeader
+				tone="orange"
+				icon="pi pi-bolt"
+				title="SCADA Data"
+				subtitle="Select a date range and up to 5 stations to plot SCADA telemetry."
+				homeTo={withToken("/", token)}
+			/>
+
+			<Panel title="Query" icon="pi pi-filter">
+				<div className="filter-bar">
+					<Field label="Date range" icon="pi pi-calendar" htmlFor="scada-range">
+						<Calendar
+							inputId="scada-range"
+							placeholder="Select date range"
+							dateFormat="dd/mm/yy"
+							value={date_range}
+							onChange={(e) => setdate_range(e.value)}
+							showIcon
+							selectionMode="range"
+							readOnlyInput
+							hideOnRangeSelection
+						/>
+					</Field>
+
+					<Field label="Interval (15 – 1440 min)" icon="pi pi-clock" htmlFor="scada-int">
+						<InputNumber
+							inputId="scada-int"
+							size={7}
+							min={15}
+							max={1440}
+							step={15}
+							value={minutes}
+							onValueChange={(e) => setminutes(e.value)}
+							suffix=" min"
+							showButtons
+							buttonLayout="horizontal"
+							decrementButtonClassName="p-button-secondary p-button-outlined"
+							incrementButtonClassName="p-button-secondary p-button-outlined"
+							incrementButtonIcon="pi pi-plus"
+							decrementButtonIcon="pi pi-minus"
+						/>
+					</Field>
+
+					<Field label="Stations (max 5)" icon="pi pi-sitemap" grow>
+						<MultiSelect
+							filterPlaceholder="Search SCADA station"
+							showSelectAll
+							showClear
+							resetFilterOnHide
+							maxSelectedLabels={5}
+							selectionLimit={5}
+							display="chip"
+							placeholder={
+								scada_states ? "Select SCADA station(s)" : "Pick a date range first"
+							}
+							disabled={!scada_states}
+							value={Selected_scada_states}
+							options={scadaOptions}
+							onChange={(e) => setSelected_scada_states(e.value)}
+							filter
+							virtualScrollerOptions={VIRTUAL_SCROLL}
+							scrollHeight="320px"
+						/>
+					</Field>
+
+					<div className="filter-actions">
+						{upload_visible && (
+							<Button
+								severity="success"
+								outlined
+								icon="pi pi-upload"
+								label="Upload"
+								tooltip="Upload SCADA files for this range"
+								tooltipOptions={{ position: "top" }}
+								onClick={() => {
+									setBlocked(true);
+									setloading_show(true);
+									uploaddata();
+								}}
+							/>
+						)}
+						<Button
+							className="btn-gradient"
+							icon="pi pi-chart-line"
+							label="Get SCADA Data"
+							onClick={() => {
+								setBlocked(true);
+								setloading_show(true);
+								getSCADAdata();
+							}}
+						/>
+					</div>
+				</div>
+			</Panel>
+
+			<Panel
+				title="SCADA Graph"
+				icon="pi pi-chart-line"
+				extra={
+					!graphenable && (
+						<span className="chart-hint">
+							<i className="pi pi-search-plus" /> Scroll to zoom · drag to pan ·
+							click legend to toggle
+						</span>
+					)
+				}
+			>
+				{graphenable ? (
+					<EmptyState
 						icon="pi pi-bolt"
-						style={{ backgroundColor: "#dc2626", color: "#ffffff" }}
-						shape="square"
+						title="No graph yet"
+						text="Choose a date range, interval and stations above, then click “Get SCADA Data”."
 					/>
-					SCADA Tab
-				</span>
-			</Divider>
-			<div className="flex flex-wrap gap-1 justify-content-between align-items-center">
-				<div className="field"></div>
-				<div className="field">
-					<label htmlFor="range">Date Range:</label> <br />
-					<Calendar
-						placeholder="Select Date Range"
-						dateFormat="dd/mm/yy"
-						value={date_range}
-						onChange={(e) => setdate_range(e.value)}
-						showIcon
-						selectionMode="range"
-						readOnlyInput
-					/>
-				</div>
-
-				<div className="field">
-					<label htmlFor="range">Interval (1 to 1440 minutes)</label>
-					<br />
-					<InputNumber
-						// tooltip="Select Data Interval"
-						size={7}
-						min={15}
-						max={1440}
-						step={15}
-						value={minutes}
-						onValueChange={(e) => setminutes(e.value)}
-						suffix=" minutes"
-						showButtons
-						buttonLayout="horizontal"
-						decrementButtonClassName="p-button-danger"
-						incrementButtonClassName="p-button-success"
-						incrementButtonIcon="pi pi-plus"
-						decrementButtonIcon="pi pi-minus"
-					/>
-				</div>
-				<div className="field">
-					<label htmlFor="range">Select Station : </label>
-					<br />
-					<MultiSelect
-						// tooltip="Select SCADA Station"
-						filterPlaceholder="Search SCADA Station"
-						showSelectAll
-						showClear
-						resetFilterOnHide
-						maxSelectedLabels={5}
-						selectionLimit={5}
-						display="chip"
-						placeholder="Select SCADA Station(s)"
-						value={Selected_scada_states}
-						options={scada_states}
-						onChange={(e) => setSelected_scada_states(e.value)}
-						filter
-					/>
-				</div>
-				<div className="field">
-					<Button
-						severity="danger"
-						raised
-						rounded
-						label="Get SCADA Data"
-						className="p-button-help"
-						style={{
-							width: "auto",
-							float: "center",
-							backgroundColor: "#dc2626",
-						}}
-						onClick={() => {
-							setBlocked(true);
-							setloading_show(true);
-							getSCADAdata();
-							// getSCADAgraph();
-						}}
-					/>
-				</div>
-				<div className="field" hidden={!upload_visible}>
-					<Button
-						raised
-						// tooltip="Upload Scada Files"
-						icon="pi pi-upload"
-						rounded
-						severity="success"
-						aria-label="Notification"
-						onClick={() => {
-							setBlocked(true);
-							setloading_show(true);
-							uploaddata();
-						}}
-					/>
-					<br />
-					<label htmlFor="range">Upload </label>
-				</div>
-				<div className="field"></div>
-			</div>
-
-			<div hidden={graphenable}>
-				<br />
-				<Divider align="center">
-					<span
-						className="p-tag"
-						style={{ backgroundColor: "#000000", fontSize: "large" }}
-					>
-						SCADA Graph
-					</span>
-				</Divider>
-				<div className="card">
-					<Chart type="line" data={chartData} options={chartOptions} />
-				</div>
-			</div>
+				) : (
+					<div className="chart-box">
+						<Chart type="line" data={chartData} options={chartOptions} />
+					</div>
+				)}
+			</Panel>
 		</>
 	);
 }

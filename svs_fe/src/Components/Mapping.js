@@ -2,33 +2,32 @@ import React, { useState, useEffect, useRef } from "react";
 // import { classNames } from "primereact/utils";
 import { DataTable } from "primereact/datatable";
 import { Column } from "primereact/column";
-import { Avatar } from "primereact/avatar";
 import { Toast } from "primereact/toast";
 import { Button } from "primereact/button";
 import axios from "axios";
-import { Divider } from "primereact/divider";
 import { Dialog } from "primereact/dialog";
 import { InputText } from "primereact/inputtext";
 // import { Tag } from "primereact/tag";
 import {jwtDecode } from "jwt-decode";
 import { useLocation } from "react-router-dom";
-import { Fieldset } from "primereact/fieldset";
 import { ConfirmDialog } from "primereact/confirmdialog";
 import { FilterMatchMode, FilterOperator } from "primereact/api";
 import { ConfirmPopup } from "primereact/confirmpopup";
-import "../cssfiles/Animation.css";
-import "../cssfiles/PasswordDemo.css";
 import "primeflex/primeflex.css";
-import "primereact/resources/themes/lara-light-indigo/theme.css"; //theme
 import "primereact/resources/primereact.min.css"; //core css
 import "primeicons/primeicons.css"; //icons
-import "../cssfiles/ButtonDemo.css";
+import PageHeader, { Panel } from "../ui/PageHeader";
+import { SSO_LOGOUT_URL, withToken } from "../ui/nav";
+import { redirectToSSO } from "../ui/auth";
 
 function Mapping(params) {
 	const search = useLocation().search;
 	const id = new URLSearchParams(search).get("token");
 	const [page_hide, setpage_hide] = useState(true);
-	params.var6(page_hide);
+	useEffect(() => {
+		params.var6(page_hide);
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [page_hide]);
 	const [User_id, setUser_id] = useState();
 	const [Person_Name, setPerson_Name] = useState();
 	const [Department, setDepartment] = useState();
@@ -107,11 +106,11 @@ function Mapping(params) {
 				.then((response) => {
 					if (response.data === "User has logout") {
 						alert("User Logged-out, Please login via SSO again");
-						window.location = "https://sso.erldc.in:3000";
+						redirectToSSO();
 						setpage_hide(true);
 					} else if (response.data === "Bad Token") {
 						alert("Unauthorised Access, Please login via SSO again");
-						window.location = "https://sso.erldc.in:3000";
+						redirectToSSO();
 						setpage_hide(true);
 					} else {
 						var decoded = jwtDecode(response.data["Final_Token"], "it@posoco");
@@ -124,10 +123,10 @@ function Mapping(params) {
 									headers: { token: id },
 								})
 								.then((response) => {
-									window.location = "https://sso.erldc.in:3000";
+									redirectToSSO();
 								})
 								.catch((error) => {});
-							window.location = "https://sso.erldc.in:3000";
+							redirectToSSO();
 						} else {
 							setUser_id(decoded["User"]);
 							setpage_hide(!decoded["Login"]);
@@ -211,7 +210,7 @@ function Mapping(params) {
 				.catch((error) => {});
 		} else {
 			setpage_hide(true);
-			params.var2("Invalid_Token");
+			params.var2 && params.var2("Invalid_Token");
 		}
 	}, [User_id, page_hide, Person_Name, Department]);
 
@@ -517,37 +516,31 @@ function Mapping(params) {
 
 	const table_header = () => {
 		return (
-			<div className="flex flex-wrap gap-2 align-items-center justify-content-between">
+			<div className="table-toolbar">
+				<span className="search-input">
+					<i className="pi pi-search" />
+					<InputText
+						value={globalFilterValue}
+						onChange={onGlobalFilterChange}
+						placeholder="Search feeder, key or meter…"
+					/>
+				</span>
 				<div className="flex flex-wrap gap-2">
 					<Button
 						size="small"
-						severity="success"
-						rounded
-						raised
-						label="Add New Tie Line"
+						outlined
+						label="Export CSV"
+						icon="pi pi-download"
+						onClick={exportCSV}
+					/>
+					<Button
+						size="small"
+						className="btn-gradient"
+						label="Add Tie Line"
 						icon="pi pi-plus"
 						onClick={openNew}
 					/>
 				</div>
-				<span className="p-input-icon-left">
-					<i className="pi pi-search" />
-
-					<InputText
-						col={20}
-						value={globalFilterValue}
-						onChange={onGlobalFilterChange}
-						placeholder="Search"
-					/>
-				</span>
-				<Button
-					size="small"
-					rounded
-					raised
-					label="Export to CSV"
-					icon="pi pi-upload"
-					className="p-button-help"
-					onClick={exportCSV}
-				/>
 			</div>
 		);
 	};
@@ -626,29 +619,36 @@ function Mapping(params) {
 
 	return (
 		<>
-			<Fieldset hidden={!page_hide}>
-				<div className="card flex justify-content-center">
-					<h1>Please Login again by SSO</h1>
-				</div>
-			</Fieldset>
-
-			<Divider align="left" hidden={page_hide}>
-				<span
-					className="p-tag"
-					style={{
-						backgroundColor: "#c77046",
-						fontSize: "large",
-						color: "#ffffff",
-					}}
-				>
-					<Avatar
-						icon="pi pi-table"
-						style={{ backgroundColor: "#c77046", color: "#ffffff" }}
-						shape="square"
+			{page_hide && (
+				<div className="session-card">
+					<div className="sc-icon">
+						<i className="pi pi-lock" />
+					</div>
+					<h2>Please login again</h2>
+					<p>Your session could not be verified. Login via SSO to manage the mapping table.</p>
+					<Button
+						className="btn-gradient"
+						label="Go to SSO Login"
+						icon="pi pi-sign-in"
+						onClick={() => (window.location.href = SSO_LOGOUT_URL)}
 					/>
-					Mapping Table
-				</span>
-			</Divider>
+				</div>
+			)}
+
+			{!page_hide && (
+				<PageHeader
+					tone="rose"
+					icon="pi pi-table"
+					title="Mapping Table"
+					subtitle="Tie-line feeder names with their SCADA keys and SEM meter numbers. Edit a row inline or add a new tie line."
+					homeTo={withToken("/", id)}
+					actions={
+						<span className="hero-badge" style={{ fontSize: "0.8rem" }}>
+							<i className="pi pi-list" /> {mapping_data_copy.length} tie-lines
+						</span>
+					}
+				/>
+			)}
 
 			<ConfirmDialog
 				visible={editDialog}
@@ -684,7 +684,7 @@ function Mapping(params) {
 
 			<div hidden={page_hide}>
 				<Toast ref={toast} />
-				<div className="card">
+				<Panel title="Tie-line mappings" icon="pi pi-sitemap">
 					{/* <Toolbar
 							className="mb-4"
 							left={leftToolbarTemplate}
@@ -694,8 +694,9 @@ function Mapping(params) {
 					<DataTable
 						removableSort
 						stripedRows
-						showGridlines
-						tableStyle={{ maxWidth: "100%" }}
+						rowHover
+						scrollable
+						tableStyle={{ minWidth: "70rem" }}
 						ref={dt}
 						value={mapping_data_copy}
 						editMode="row"
@@ -717,7 +718,13 @@ function Mapping(params) {
 							"To_Feeder",
 							"Feeder_Hindi",
 						]}
-						emptyMessage="You are Not Authorised."
+						emptyMessage={
+							<div className="empty-state" style={{ padding: 24 }}>
+								<div className="es-icon"><i className="pi pi-lock" /></div>
+								<h3>No records</h3>
+								<p>You are not authorised to view the mapping table, or no records match your search.</p>
+							</div>
+						}
 						header={table_header}
 						reorderableColumns
 						size="small"
@@ -822,7 +829,16 @@ function Mapping(params) {
 							headerClassName="p-head"
 						></Column>
 					</DataTable>
-				</div>
+					<div className="legend-strip">
+						<span>
+							<i style={{ background: "color-mix(in srgb, var(--tone-amber) 35%, transparent)" }} />
+							Cell missing a key (“No Key”)
+						</span>
+						<span>
+							<i className="pi pi-pencil" style={{ width: "auto", height: "auto" }} /> Use the pencil to edit a row inline
+						</span>
+					</div>
+				</Panel>
 
 				<Dialog
 					visible={new_element_Dailog}
